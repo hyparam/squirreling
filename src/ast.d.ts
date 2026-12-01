@@ -77,7 +77,7 @@ export interface FromFunction extends AstBase {
 
 export type ArithmeticOp = '+' | '-' | '*' | '/' | '%'
 
-export type BinaryOp = 'AND' | 'OR' | 'LIKE' | 'ILIKE' | '||' | ComparisonOp | ArithmeticOp | JsonOp
+export type BinaryOp = 'AND' | 'OR' | 'LIKE' | 'ILIKE' | 'SIMILAR TO' | '||' | ComparisonOp | ArithmeticOp | JsonOp
 
 export type JsonOp = '->' | '->>'
 

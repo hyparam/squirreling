@@ -219,13 +219,14 @@ export function applyBinaryOp(op, a, b) {
   if (op === '>') return a > b
   if (op === '>=') return a >= b
 
-  if (op === 'LIKE' || op === 'ILIKE') {
+  if (op === 'LIKE' || op === 'ILIKE' || op === 'SIMILAR TO') {
     // Objects, arrays, and Dates stringify as JSON, the same coercion as
     // CAST(x AS VARCHAR), so `x LIKE p` and `CAST(x AS VARCHAR) LIKE p` agree.
     // String() would collapse every object to '[object Object]', making LIKE
     // a silent never-match on JSON-typed columns.
     const str = typeof a === 'object' ? stringify(a) : String(a)
     const pattern = String(b)
+    if (op === 'SIMILAR TO') return matchSimilar(str, pattern)
     return matchLike(str, pattern, op === 'ILIKE')
   }
 
@@ -265,4 +266,38 @@ function matchLike(str, pattern, ignoreCase) {
     .replace(/%+/g, '.*')
     .replace(/_/g, '.')
   return new RegExp(`${anchorStart ? '^' : ''}${source}${anchorEnd ? '$' : ''}`, ignoreCase ? 'is' : 's').test(str)
+}
+
+/**
+ * Match a whole string against a SQL regular expression.
+ * @param {string} str
+ * @param {string} pattern
+ * @returns {boolean}
+ */
+function matchSimilar(str, pattern) {
+  let source = ''
+  let inClass = false
+  let escaped = false
+  for (const ch of pattern) {
+    if (escaped) {
+      source += `\\u{${ch.codePointAt(0)?.toString(16)}}`
+      escaped = false
+    } else if (ch === '\\') {
+      escaped = true
+    } else if (inClass) {
+      source += ch
+      if (ch === ']') inClass = false
+    } else if (ch === '[') {
+      source += ch
+      inClass = true
+    } else if (ch === '%') {
+      source += '.*'
+    } else if (ch === '_') {
+      source += '.'
+    } else {
+      source += '.^$'.includes(ch) ? `\\${ch}` : ch
+    }
+  }
+  if (escaped) throw new Error('SIMILAR TO pattern ends with an escape character')
+  return new RegExp(`^(?:${source})$`, 'su').test(str)
 }

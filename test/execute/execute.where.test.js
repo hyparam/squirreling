@@ -213,6 +213,15 @@ describe('WHERE clause', () => {
     expect(notLike.map(r => r.id)).toEqual([1, 3])
   })
 
+  it('matches whole SQL regular expressions with null propagation', async () => {
+    const data = ['abc', 'a.c', 'xabc', 'abcc', 'a😀c', null].map(s => ({ s }))
+    const query = 'SELECT s, s SIMILAR TO p AS yes, s NOT SIMILAR TO p AS no FROM data'
+    const rows = await collect(executeSql({ tables: { data: data.map(row => ({ ...row, p: '(ab%|a.c|a_c)' })) }, query }))
+    expect(rows.map(r => [r.yes, r.no])).toEqual([
+      [true, false], [true, false], [false, true], [true, false], [true, false], [null, null],
+    ])
+  })
+
   it('should match ILIKE case-insensitively', async () => {
     const data = [{ id: 1, s: 'Alice' }, { id: 2, s: 'alice' }, { id: 3, s: 'Bob' }, { id: 4, s: null }]
     const ilike = await collect(executeSql({ tables: { data }, query: 'SELECT id FROM data WHERE s ILIKE \'ALI_E\'' }))
