@@ -1,5 +1,10 @@
 # Squirreling Changelog
 
+## [0.17.11]
+ - Add `SIMILAR TO` and `NOT SIMILAR TO` comparisons
+ - Add `REGEXP` and `RLIKE` operators
+ - Clearer errors for unsupported syntax like `QUALIFY` and `NATURAL JOIN`, and for non-`SELECT` statements
+
 ## [0.17.10]
  - Add `RANK()` window function
  - Add JSON `->` and `->>` operators for extracting object fields and array elements
