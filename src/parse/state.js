@@ -109,6 +109,8 @@ export function unsupportedSyntaxError(state, clauseBoundary) {
   if (!clauseBoundary || word === 'CUBE' || word === 'ROLLUP' || word === 'ANY' || word === 'SOME') return
   const syntax = word && UNSUPPORTED_SYNTAX.get(word)
   if (syntax) {
+    if (word === 'NATURAL' && wordOf(peekToken(state, 1)) !== 'JOIN') return
+    if (word === 'SIMILAR' && wordOf(peekToken(state, 1)) !== 'TO') return
     return new UnsupportedSyntaxError({ ...syntax, ...tok })
   }
   const prevToken = state.tokens[state.pos - 1]

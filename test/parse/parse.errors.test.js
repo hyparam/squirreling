@@ -102,6 +102,13 @@ describe('parseSql error handling', () => {
         .toThrow('Expected ON after "u" but found end of query at position 30')
     })
 
+    it('requires both words before naming unsupported syntax', () => {
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE x = 1 NATURAL' }))
+        .toThrow('Expected end of query after "1" but found "NATURAL" at position 28')
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE x = 1 SIMILAR' }))
+        .toThrow('Expected end of query after "1" but found "SIMILAR" at position 28')
+    })
+
     it('should name unsupported operators', () => {
       expect(() => parseSql({ query: 'SELECT a FROM t WHERE a SIMILAR TO \'x\'' }))
         .toThrow('SIMILAR TO is not supported at position 24. Use REGEXP_LIKE(string, pattern)')
