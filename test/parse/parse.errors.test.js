@@ -118,12 +118,6 @@ describe('parseSql error handling', () => {
     })
 
     it('should name unsupported operators', () => {
-      expect(() => parseSql({ query: 'SELECT a REGEXP \'x\' FROM t' }))
-        .toThrow('REGEXP operator is not supported at position 9. Use REGEXP_LIKE(string, pattern)')
-      expect(() => parseSql({ query: 'SELECT * FROM t WHERE (a REGEXP \'x\')' }))
-        .toThrow('REGEXP operator is not supported at position 25. Use REGEXP_LIKE(string, pattern)')
-      expect(() => parseSql({ query: 'SELECT CASE WHEN a NOT RLIKE \'x\' THEN 1 END FROM t' }))
-        .toThrow('RLIKE operator is not supported at position 23. Use REGEXP_LIKE(string, pattern)')
       expect(() => parseSql({ query: 'SELECT regexp(a) FROM t' }))
         .toThrow('Unknown function "regexp" at position 7. Did you mean EXP?')
       for (const word of ['ANY', 'SOME']) {
@@ -350,12 +344,12 @@ describe('parseSql error handling', () => {
 
     it('should throw error on dangling NOT in WHERE clause', () => {
       expect(() => parseSql({ query: 'SELECT * FROM users WHERE age NOT ORDER BY id' }))
-        .toThrow('Expected LIKE, ILIKE, SIMILAR TO, BETWEEN, or IN after "NOT" but found "ORDER" at position 34')
+        .toThrow('Expected LIKE, ILIKE, SIMILAR TO, REGEXP, BETWEEN, or IN after "NOT" but found "ORDER" at position 34')
     })
 
     it('should throw error on dangling NOT in WHERE comparison', () => {
       expect(() => parseSql({ query: 'SELECT * FROM t WHERE x NOT y' }))
-        .toThrow('Expected LIKE, ILIKE, SIMILAR TO, BETWEEN, or IN after "NOT" but found "y" at position 28')
+        .toThrow('Expected LIKE, ILIKE, SIMILAR TO, REGEXP, BETWEEN, or IN after "NOT" but found "y" at position 28')
     })
 
     it('should throw error on missing closing paren in WHERE', () => {

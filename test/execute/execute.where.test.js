@@ -213,6 +213,19 @@ describe('WHERE clause', () => {
     expect(notLike.map(r => r.id)).toEqual([1, 3])
   })
 
+  it('matches REGEXP and RLIKE operators as partial regular expressions', async () => {
+    const data = ['abc', 'xabcx', 'ABC', 'b', null].map(s => ({ s }))
+    const query = 'SELECT s REGEXP \'^a.c$\' AS yes, s NOT RLIKE \'b\' || \'c\' AS no FROM data'
+    const rows = await collect(executeSql({ tables: { data }, query }))
+    expect(rows.map(r => [r.yes, r.no])).toEqual([
+      [true, false], [false, false], [false, true], [false, true], [null, null],
+    ])
+    const where = await collect(executeSql({ tables: { data }, query: 'SELECT s FROM data WHERE s rlike \'^x\'' }))
+    expect(where).toEqual([{ s: 'xabcx' }])
+    const alias = await collect(executeSql({ tables: { data }, query: 'SELECT s regexp FROM data LIMIT 1' }))
+    expect(alias).toEqual([{ regexp: 'abc' }])
+  })
+
   it('matches whole SQL regular expressions with null propagation', async () => {
     const data = ['abc', 'a.c', 'xabc', 'abcc', 'a😀c', null].map(s => ({ s }))
     const query = 'SELECT s, s SIMILAR TO p AS yes, s NOT SIMILAR TO p AS no FROM data'

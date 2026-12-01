@@ -1,12 +1,12 @@
 import { isBinaryOp } from '../validation/functions.js'
-import { RESERVED_KEYWORDS, UNSUPPORTED_COMPARISONS } from '../validation/keywords.js'
-import { SyntaxError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
+import { RESERVED_KEYWORDS } from '../validation/keywords.js'
+import { SyntaxError } from '../validation/parseErrors.js'
 import { parsePrimary } from './primary.js'
 import { parseStatement } from './parse.js'
 import { consume, current, expect, match, peekToken, wordOf } from './state.js'
 
 /**
- * @import { ExprNode, ParserState, Token, UnaryNode } from '../types.js'
+ * @import { ExprNode, FunctionNode, ParserState, Token, UnaryNode } from '../types.js'
  */
 
 // Precedence (lowest to highest):
@@ -135,6 +135,18 @@ function parseComparison(state) {
       }
     }
 
+    // NOT REGEXP / NOT RLIKE
+    if (matchRegexp(state)) {
+      const node = parseRegexp(state, left)
+      return {
+        type: 'unary',
+        op: 'NOT',
+        argument: node,
+        positionStart,
+        positionEnd: node.positionEnd,
+      }
+    }
+
     // NOT BETWEEN - convert to range comparison
     if (match(state, 'keyword', 'BETWEEN')) {
       const lower = parseConcat(state)
@@ -163,10 +175,9 @@ function parseComparison(state) {
       }
     }
 
-    checkUnsupportedComparison(state)
     const found = current(state)
     throw new SyntaxError({
-      expected: 'LIKE, ILIKE, SIMILAR TO, BETWEEN, or IN',
+      expected: 'LIKE, ILIKE, SIMILAR TO, REGEXP, BETWEEN, or IN',
       after: 'NOT',
       ...found,
     })
@@ -184,6 +195,11 @@ function parseComparison(state) {
       positionStart,
       positionEnd: right.positionEnd,
     }
+  }
+
+  // REGEXP / RLIKE
+  if (matchRegexp(state)) {
+    return parseRegexp(state, left)
   }
 
   // BETWEEN - convert to range comparison
@@ -221,24 +237,39 @@ function parseComparison(state) {
     }
   }
 
-  checkUnsupportedComparison(state)
   return left
 }
 
 /**
+ * Consumes a REGEXP or RLIKE operator.
+ *
  * @param {ParserState} state
- * @returns {void}
+ * @returns {boolean}
  */
-function checkUnsupportedComparison(state) {
-  const operator = current(state)
-  const word = wordOf(operator)
-  const syntax = word && UNSUPPORTED_COMPARISONS.get(word)
-  if (syntax) {
-    const next = peekToken(state, 1)
-    // Without a pattern, REGEXP and RLIKE can be implicit select aliases.
-    if (startsPattern(next)) {
-      throw new UnsupportedSyntaxError({ ...syntax, ...operator })
-    }
+function matchRegexp(state) {
+  const word = wordOf(current(state))
+  if (word !== 'REGEXP' && word !== 'RLIKE') return false
+  // Without a pattern, REGEXP and RLIKE can be implicit select aliases.
+  if (!startsPattern(peekToken(state, 1))) return false
+  consume(state)
+  return true
+}
+
+/**
+ * Parses the pattern of `left REGEXP pattern` as REGEXP_LIKE(left, pattern).
+ *
+ * @param {ParserState} state
+ * @param {ExprNode} left
+ * @returns {FunctionNode}
+ */
+function parseRegexp(state, left) {
+  const right = parseConcat(state)
+  return {
+    type: 'function',
+    funcName: 'REGEXP_LIKE',
+    args: [left, right],
+    positionStart: left.positionStart,
+    positionEnd: right.positionEnd,
   }
 }
 

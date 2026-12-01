@@ -47,11 +47,6 @@ export const UNSUPPORTED_SYNTAX = new Map([
   ['SOME', { name: 'SOME (...)' }],
 ])
 
-export const UNSUPPORTED_COMPARISONS = new Map([
-  ['REGEXP', { name: 'REGEXP operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
-  ['RLIKE', { name: 'RLIKE operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
-])
-
 // Statements other than SELECT, reported when they start the query.
 export const UNSUPPORTED_STATEMENTS = new Set([
   'DESCRIBE', 'DESC', 'EXPLAIN', 'INSERT', 'UPDATE', 'DELETE', 'CREATE',
