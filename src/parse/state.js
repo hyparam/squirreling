@@ -99,28 +99,20 @@ export function parseError(state, expected, clauseBoundary = false) {
  * @param {boolean} clauseBoundary
  * @returns {ParseError | undefined}
  */
-function unsupportedSyntaxError(state, clauseBoundary) {
+export function unsupportedSyntaxError(state, clauseBoundary) {
   const tok = current(state)
   const word = wordOf(tok)
   if (word && state.pos === 0 && UNSUPPORTED_STATEMENTS.has(word)) {
     return new UnsupportedStatementError({ statement: word, ...tok })
   }
   // The GROUP BY parser recognizes these only in grouping expressions.
-  if (!clauseBoundary || word === 'CUBE' || word === 'ROLLUP') return
+  if (!clauseBoundary || word === 'CUBE' || word === 'ROLLUP' || word === 'ANY' || word === 'SOME') return
   const syntax = word && UNSUPPORTED_SYNTAX.get(word)
   if (syntax) {
     return new UnsupportedSyntaxError({ ...syntax, ...tok })
   }
   const prevToken = state.tokens[state.pos - 1]
   const prevWord = prevToken && wordOf(prevToken)
-  if (word === 'SETS' && prevWord === 'GROUPING') {
-    return new UnsupportedSyntaxError({
-      name: 'GROUPING SETS',
-      hint: 'Use UNION ALL of separate GROUP BY queries',
-      positionStart: prevToken.positionStart,
-      positionEnd: tok.positionEnd,
-    })
-  }
   // SELECT TOP n parses TOP as a column, then stops on n
   const selectTok = state.tokens[state.pos - 2]
   if (prevWord === 'TOP' && selectTok?.type === 'keyword' && (selectTok.value === 'SELECT' || selectTok.value === 'DISTINCT')) {

@@ -5,7 +5,7 @@ import { RESERVED_AFTER_COLUMN, RESERVED_AFTER_TABLE, UNSUPPORTED_SYNTAX } from 
 import { ParseError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
 import { parseExpression } from './expression.js'
 import { parseJoins } from './joins.js'
-import { consume, current, expect, match, parseError, peekToken, wordOf } from './state.js'
+import { consume, current, expect, match, parseError, peekToken, unsupportedSyntaxError, wordOf } from './state.js'
 import { tokenizeSql } from './tokenize.js'
 
 /**
@@ -40,7 +40,7 @@ export function parseSql({ query, functions }) {
         ...tok,
       })
     }
-    throw parseError(state, 'end of query', true)
+    throw parseError(state, 'end of query')
   }
 
   return stmt
@@ -149,6 +149,8 @@ function parseSetOperations(state) {
   )
   const orderBy = parseOrderBy(state, columns, parenthesized || hasAggregate, left.positionStart)
   const { limit, offset } = parseLimitOffset(state)
+  const unsupported = unsupportedSyntaxError(state, true)
+  if (unsupported) throw unsupported
   match(state, 'semicolon')
   if (parenthesized) {
     if (!orderBy.length && limit === undefined && offset === undefined) return left
@@ -432,6 +434,14 @@ function parseSelect(state) {
       while (true) {
         const tok = current(state)
         const word = wordOf(tok)
+        if (word === 'GROUPING' && wordOf(peekToken(state, 1)) === 'SETS' && peekToken(state, 2).type === 'paren' && peekToken(state, 2).value === '(') {
+          throw new UnsupportedSyntaxError({
+            name: 'GROUPING SETS',
+            hint: 'Use UNION ALL of separate GROUP BY queries',
+            positionStart: tok.positionStart,
+            positionEnd: peekToken(state, 1).positionEnd,
+          })
+        }
         if ((word === 'ROLLUP' || word === 'CUBE') && peekToken(state, 1).value === '(' && !isKnownFunction(word, state.functions)) {
           const syntax = UNSUPPORTED_SYNTAX.get(word)
           if (syntax) throw new UnsupportedSyntaxError({ ...syntax, ...tok })

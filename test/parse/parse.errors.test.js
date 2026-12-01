@@ -117,6 +117,15 @@ describe('parseSql error handling', () => {
         .toThrow('ANY (...) is not supported at position 26.')
     })
 
+    it('should diagnose unsupported syntax in its grammar context', () => {
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE x=1 ANY' }))
+        .toThrow('Expected end of query after "1" but found "ANY" at position 26')
+      expect(() => parseSql({ query: 'SELECT x FROM t ORDER BY grouping sets' }))
+        .toThrow('Expected end of query after "grouping" but found "sets" at position 34')
+      expect(() => parseSql({ query: 'SELECT (SELECT x FROM t AS t QUALIFY x) FROM u' }))
+        .toThrow('QUALIFY is not supported at position 29. Filter the window result in an outer query')
+    })
+
     it('should name unsupported grouping', () => {
       expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY ROLLUP(a)' }))
         .toThrow('GROUP BY ROLLUP is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
