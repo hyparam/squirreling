@@ -2,10 +2,10 @@ import { isBinaryOp } from '../validation/functions.js'
 import { SyntaxError } from '../validation/parseErrors.js'
 import { parsePrimary } from './primary.js'
 import { parseStatement } from './parse.js'
-import { consume, current, expect, match } from './state.js'
+import { consume, current, expect, match, peekToken } from './state.js'
 
 /**
- * @import { ExprNode, ParserState, UnaryNode } from '../types.js'
+ * @import { ExprNode, ParserState, Token, UnaryNode } from '../types.js'
  */
 
 // Precedence (lowest to highest):
@@ -164,7 +164,7 @@ function parseComparison(state) {
 
     const found = current(state)
     throw new SyntaxError({
-      expected: 'LIKE, ILIKE, BETWEEN, or IN',
+      expected: 'LIKE, ILIKE, SIMILAR TO, BETWEEN, or IN',
       after: 'NOT',
       ...found,
     })
@@ -371,12 +371,29 @@ function parseIn(state, left) {
 }
 
 /**
- * Consumes a LIKE or ILIKE keyword.
+ * Consumes a pattern comparison operator.
  *
  * @param {ParserState} state
- * @returns {'LIKE' | 'ILIKE' | undefined}
+ * @returns {'LIKE' | 'ILIKE' | 'SIMILAR TO' | undefined}
  */
 function matchLike(state) {
+  if (isWord(current(state), 'SIMILAR') && isWord(peekToken(state, 1), 'TO')) {
+    consume(state)
+    consume(state)
+    return 'SIMILAR TO'
+  }
   if (match(state, 'keyword', 'LIKE')) return 'LIKE'
   if (match(state, 'keyword', 'ILIKE')) return 'ILIKE'
+}
+
+/**
+ * Match an unquoted word without reserving it as a keyword.
+ * @param {Token} token
+ * @param {string} word
+ * @returns {boolean}
+ */
+function isWord(token, word) {
+  return (token.type === 'identifier' || token.type === 'keyword')
+    && token.positionEnd - token.positionStart === word.length
+    && token.value.toUpperCase() === word
 }
