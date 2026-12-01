@@ -1,11 +1,11 @@
 import { derivedAlias } from '../expression/alias.js'
 import { expectNoAggregate, findAggregate } from '../validation/aggregates.js'
-import { isTableFunction, validateFunctionArgs } from '../validation/functions.js'
-import { RESERVED_AFTER_COLUMN, RESERVED_AFTER_TABLE } from '../validation/keywords.js'
-import { ParseError } from '../validation/parseErrors.js'
+import { isKnownFunction, isTableFunction, validateFunctionArgs } from '../validation/functions.js'
+import { RESERVED_AFTER_COLUMN, RESERVED_AFTER_TABLE, UNSUPPORTED_SYNTAX } from '../validation/keywords.js'
+import { ParseError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
 import { parseExpression } from './expression.js'
 import { parseJoins } from './joins.js'
-import { consume, current, expect, match, parseError, peekToken } from './state.js'
+import { consume, current, expect, match, parseError, peekToken, unsupportedSyntaxError, wordOf } from './state.js'
 import { tokenizeSql } from './tokenize.js'
 
 /**
@@ -34,6 +34,12 @@ export function parseSql({ query, functions }) {
 
   const tok = current(state)
   if (tok.type !== 'eof') {
+    if (tok.type !== 'semicolon' && state.tokens[state.pos - 1]?.type === 'semicolon') {
+      throw new ParseError({
+        message: `Only one statement is supported per query, found another at position ${tok.positionStart}`,
+        ...tok,
+      })
+    }
     throw parseError(state, 'end of query')
   }
 
@@ -143,6 +149,8 @@ function parseSetOperations(state) {
   )
   const orderBy = parseOrderBy(state, columns, parenthesized || hasAggregate, left.positionStart)
   const { limit, offset } = parseLimitOffset(state)
+  const unsupported = unsupportedSyntaxError(state, true)
+  if (unsupported) throw unsupported
   match(state, 'semicolon')
   if (parenthesized) {
     if (!orderBy.length && limit === undefined && offset === undefined) return left
@@ -362,7 +370,7 @@ function parseSelect(state) {
         tok.type === 'paren' && tok.value === ')' ||
         tok.type === 'keyword' && CONTINUATION_KEYWORDS.has(tok.value)
       if (!isContinuation) {
-        throw parseError(state, 'FROM')
+        throw parseError(state, 'FROM', true)
       }
     }
   }
@@ -424,6 +432,20 @@ function parseSelect(state) {
       groupBy.push(...expandGroupByAll(columns, tok.positionStart, tok.positionEnd))
     } else {
       while (true) {
+        const tok = current(state)
+        const word = wordOf(tok)
+        if (word === 'GROUPING' && wordOf(peekToken(state, 1)) === 'SETS' && peekToken(state, 2).type === 'paren' && peekToken(state, 2).value === '(') {
+          throw new UnsupportedSyntaxError({
+            name: 'GROUPING SETS',
+            hint: 'Use UNION ALL of separate GROUP BY queries',
+            positionStart: tok.positionStart,
+            positionEnd: peekToken(state, 1).positionEnd,
+          })
+        }
+        if ((word === 'ROLLUP' || word === 'CUBE') && peekToken(state, 1).type === 'paren' && peekToken(state, 1).value === '(' && !isKnownFunction(word, state.functions)) {
+          const syntax = UNSUPPORTED_SYNTAX.get(word)
+          if (syntax) throw new UnsupportedSyntaxError({ ...syntax, ...tok })
+        }
         const expr = resolvePositionalRef(parseExpression(state), columns, 'GROUP BY')
         expectNoAggregate(expr, 'GROUP BY')
         groupBy.push(expr)

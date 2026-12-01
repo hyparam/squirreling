@@ -69,7 +69,111 @@ describe('parseSql error handling', () => {
 
     it('should throw error on unexpected tokens after query', () => {
       expect(() => parseSql({ query: 'SELECT * FROM users; SELECT' }))
-        .toThrow('Expected end of query after ";" but found "SELECT" at position 21')
+        .toThrow('Only one statement is supported per query, found another at position 21')
+    })
+  })
+
+  describe('unsupported syntax from other dialects', () => {
+    it('should name unsupported statements', () => {
+      expect(() => parseSql({ query: 'DESCRIBE users' }))
+        .toThrow('DESCRIBE statements are not supported at position 0. Only SELECT and SHOW TABLES queries can run')
+      expect(() => parseSql({ query: 'explain SELECT * FROM users' }))
+        .toThrow('EXPLAIN statements are not supported at position 0. Only SELECT and SHOW TABLES queries can run')
+      expect(() => parseSql({ query: 'INSERT INTO users VALUES (1)' }))
+        .toThrow('INSERT statements are not supported at position 0. Only SELECT and SHOW TABLES queries can run')
+    })
+
+    it('should name unsupported clauses', () => {
+      expect(() => parseSql({ query: 'SELECT ABS(window' }))
+        .toThrow('Expected ) after "window" but found end of query at position 17')
+      for (const [source, end] of [['u', 33], ['UNNEST([1]) u', 45]]) {
+        expect(() => parseSql({ query: `SELECT * FROM t AS natural JOIN ${source}` }))
+          .toThrow(`Expected ON after "u" but found end of query at position ${end}`)
+      }
+      expect(() => parseSql({ query: 'SELECT * FROM t ORDER fetch' }))
+        .toThrow('Expected BY after "ORDER" but found "fetch" at position 22')
+      expect(() => parseSql({ query: 'SELECT ROW_NUMBER() OVER w FROM t WINDOW w AS (ORDER BY a)' }))
+        .toThrow('Named WINDOW is not supported at position 25. Write the window inline in OVER (...)')
+      expect(() => parseSql({ query: 'SELECT a FROM t FETCH FIRST 5 ROWS ONLY' }))
+        .toThrow('Expected end of query after "FETCH" but found "FIRST" at position 22')
+      expect(() => parseSql({ query: 'SELECT TOP 5 a FROM t' }))
+        .toThrow('SELECT TOP is not supported at position 7. Use LIMIT')
+      expect(() => parseSql({ query: 'SELECT a FROM t NATURAL JOIN u' }))
+        .toThrow('Expected ON after "u" but found end of query at position 30')
+    })
+
+    it('accepts top as the final column in a subquery', () => {
+      expect(() => parseSql({ query: 'SELECT (SELECT top) FROM t' })).not.toThrow()
+    })
+
+    it('requires both words before naming unsupported syntax', () => {
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE x = 1 fetch first 5 rows only' }))
+        .toThrow('FETCH FIRST is not supported at position 28. Use LIMIT')
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE x = 1 fetch' }))
+        .toThrow('Expected end of query after "1" but found "fetch" at position 28')
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE x = 1 NATURAL' }))
+        .toThrow('Expected end of query after "1" but found "NATURAL" at position 28')
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE x = 1 SIMILAR' }))
+        .toThrow('Expected end of query after "1" but found "SIMILAR" at position 28')
+    })
+
+    it('should name unsupported operators', () => {
+      expect(() => parseSql({ query: 'SELECT a REGEXP \'x\' FROM t' }))
+        .toThrow('REGEXP operator is not supported at position 9. Use REGEXP_LIKE(string, pattern)')
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE (a REGEXP \'x\')' }))
+        .toThrow('REGEXP operator is not supported at position 25. Use REGEXP_LIKE(string, pattern)')
+      expect(() => parseSql({ query: 'SELECT CASE WHEN a NOT RLIKE \'x\' THEN 1 END FROM t' }))
+        .toThrow('RLIKE operator is not supported at position 23. Use REGEXP_LIKE(string, pattern)')
+      expect(() => parseSql({ query: 'SELECT regexp(a) FROM t' }))
+        .toThrow('Unknown function "regexp" at position 7. Did you mean EXP?')
+      for (const word of ['ANY', 'SOME']) {
+        expect(() => parseSql({ query: `SELECT a FROM t WHERE a > ${word}(b)` }))
+          .toThrow(`${word} (...) is not supported at position 26.`)
+      }
+      expect(() => parseSql({ query: 'SELECT a FROM t WHERE a = ANY(b)' }))
+        .toThrow('ANY (...) is not supported at position 26.')
+    })
+
+    it('should diagnose unsupported syntax in its grammar context', () => {
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE x=1 ANY' }))
+        .toThrow('Expected end of query after "1" but found "ANY" at position 26')
+      expect(() => parseSql({ query: 'SELECT x FROM t ORDER BY grouping sets' }))
+        .toThrow('Expected end of query after "grouping" but found "sets" at position 34')
+      expect(() => parseSql({ query: 'SELECT (SELECT x FROM t AS t QUALIFY x) FROM u' }))
+        .toThrow('QUALIFY is not supported at position 29. Filter the window result in an outer query')
+    })
+
+    it('should name unsupported grouping', () => {
+      expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY ROLLUP(a)' }))
+        .toThrow('GROUP BY ROLLUP is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
+      expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY CUBE(a)' }))
+        .toThrow('GROUP BY CUBE is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
+      expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY cube \'(\'' }))
+        .toThrow('Expected end of query after "cube" but found "(" at position 30')
+      expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY GROUPING SETS ((a))' }))
+        .toThrow('GROUPING SETS is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
+    })
+
+    it('should report trailing grouping keywords as unexpected', () => {
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE a = 1 OR b = 2 cube' }))
+        .toThrow('Expected end of query after "2" but found "cube" at position 37')
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE a = 1 OR b = 2 rollup' }))
+        .toThrow('Expected end of query after "2" but found "rollup" at position 37')
+    })
+
+    it('should still allow these words as identifiers', () => {
+      expect(() => parseSql({ query: 'SELECT window, fetch, natural, regexp, top, any FROM t' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT a AS qualify FROM t AS natural' })).not.toThrow()
+    })
+
+    it('should allow these words as implicit aliases', () => {
+      expect(() => parseSql({ query: 'SELECT * FROM UNNEST([1]) fetch(x)' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT * FROM t natural JOIN u ON natural.id = u.id' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT a qualify, b fetch, c regexp FROM t window' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT * FROM t qualify JOIN u ON qualify.a = u.a' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT * FROM t "natural" JOIN u ON "natural".id = u.id' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT * FROM t natural WHERE natural.a = 1' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT (SELECT a similar FROM t) x FROM u' })).not.toThrow()
     })
   })
 

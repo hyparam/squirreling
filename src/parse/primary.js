@@ -1,10 +1,10 @@
 import { isCastType, isExtractField, isIntervalUnit, isKnownFunction, isTableFunction, niladicFuncs } from '../validation/functions.js'
-import { InvalidLiteralError, ParseError, SyntaxError, UnknownFunctionError } from '../validation/parseErrors.js'
-import { RESERVED_KEYWORDS } from '../validation/keywords.js'
+import { InvalidLiteralError, ParseError, SyntaxError, UnknownFunctionError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
+import { RESERVED_KEYWORDS, UNSUPPORTED_SYNTAX } from '../validation/keywords.js'
 import { parseExpression } from './expression.js'
 import { parseFunctionCall } from './functions.js'
 import { parseStatement } from './parse.js'
-import { consume, current, expect, match, parseError, peekToken } from './state.js'
+import { consume, current, expect, match, parseError, peekToken, wordOf } from './state.js'
 
 /**
  * @import { ExprNode, IntervalNode, ParserState, SqlPrimitive, WhenClause } from '../types.js'
@@ -202,6 +202,12 @@ function parsePrimaryBase(state) {
 
       // Validate function existence early for better error messages
       if (!isKnownFunction(funcNameUpper, state.functions)) {
+        const word = wordOf(tok)
+        const prev = state.tokens[state.pos - 1]
+        const quantified = (word === 'ANY' || word === 'SOME') && prev?.type === 'operator' &&
+          ['=', '!=', '<>', '<', '>', '<=', '>='].includes(prev.value)
+        const syntax = quantified && UNSUPPORTED_SYNTAX.get(funcNameUpper)
+        if (syntax) throw new UnsupportedSyntaxError({ ...syntax, ...tok })
         throw new UnknownFunctionError({
           funcName: tok.value,
           positionStart,

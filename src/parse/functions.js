@@ -1,5 +1,5 @@
 import { isAggregateFunc, isKnownFunction, isWindowFunc, niladicFuncs, validateFunctionArgs } from '../validation/functions.js'
-import { ParseError, UnknownFunctionError } from '../validation/parseErrors.js'
+import { ParseError, UnknownFunctionError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
 import { parseConcat, parseExpression } from './expression.js'
 import { consume, current, expect, match } from './state.js'
 
@@ -198,6 +198,10 @@ export function parseFunctionCall(state, positionStart) {
  * @returns {{ partitionBy: ExprNode[], orderBy: OrderByItem[] }}
  */
 function parseWindowSpec(state, positionStart) {
+  const token = current(state)
+  if (token.type === 'identifier') {
+    throw new UnsupportedSyntaxError({ name: 'Named WINDOW', hint: 'Write the window inline in OVER (...)', ...token })
+  }
   expect(state, 'paren', '(')
   /** @type {ExprNode[]} */
   const partitionBy = []

@@ -1,8 +1,9 @@
 import { isBinaryOp } from '../validation/functions.js'
-import { SyntaxError } from '../validation/parseErrors.js'
+import { RESERVED_KEYWORDS, UNSUPPORTED_COMPARISONS } from '../validation/keywords.js'
+import { SyntaxError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
 import { parsePrimary } from './primary.js'
 import { parseStatement } from './parse.js'
-import { consume, current, expect, match, peekToken } from './state.js'
+import { consume, current, expect, match, peekToken, wordOf } from './state.js'
 
 /**
  * @import { ExprNode, ParserState, Token, UnaryNode } from '../types.js'
@@ -162,6 +163,7 @@ function parseComparison(state) {
       }
     }
 
+    checkUnsupportedComparison(state)
     const found = current(state)
     throw new SyntaxError({
       expected: 'LIKE, ILIKE, SIMILAR TO, BETWEEN, or IN',
@@ -219,7 +221,37 @@ function parseComparison(state) {
     }
   }
 
+  checkUnsupportedComparison(state)
   return left
+}
+
+/**
+ * @param {ParserState} state
+ * @returns {void}
+ */
+function checkUnsupportedComparison(state) {
+  const operator = current(state)
+  const word = wordOf(operator)
+  const syntax = word && UNSUPPORTED_COMPARISONS.get(word)
+  if (syntax) {
+    const next = peekToken(state, 1)
+    // Without a pattern, REGEXP and RLIKE can be implicit select aliases.
+    if (startsPattern(next)) {
+      throw new UnsupportedSyntaxError({ ...syntax, ...operator })
+    }
+  }
+}
+
+/**
+ * @param {Token} token
+ * @returns {boolean}
+ */
+function startsPattern({ type, value }) {
+  if (type === 'keyword') {
+    return !RESERVED_KEYWORDS.has(value) || ['TRUE', 'FALSE', 'NULL', 'CASE', 'EXISTS', 'INTERVAL', 'LEFT', 'RIGHT'].includes(value)
+  }
+  return type === 'identifier' || type === 'string' || type === 'number' ||
+    type === 'paren' && value === '(' || type === 'bracket' && value === '[' || type === 'operator' && value === '-'
 }
 
 /**
@@ -377,23 +409,11 @@ function parseIn(state, left) {
  * @returns {'LIKE' | 'ILIKE' | 'SIMILAR TO' | undefined}
  */
 function matchLike(state) {
-  if (isWord(current(state), 'SIMILAR') && isWord(peekToken(state, 1), 'TO')) {
+  if (wordOf(current(state)) === 'SIMILAR' && wordOf(peekToken(state, 1)) === 'TO') {
     consume(state)
     consume(state)
     return 'SIMILAR TO'
   }
   if (match(state, 'keyword', 'LIKE')) return 'LIKE'
   if (match(state, 'keyword', 'ILIKE')) return 'ILIKE'
-}
-
-/**
- * Match an unquoted word without reserving it as a keyword.
- * @param {Token} token
- * @param {string} word
- * @returns {boolean}
- */
-function isWord(token, word) {
-  return (token.type === 'identifier' || token.type === 'keyword')
-    && token.positionEnd - token.positionStart === word.length
-    && token.value.toUpperCase() === word
 }

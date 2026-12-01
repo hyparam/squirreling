@@ -33,3 +33,27 @@ export const RESERVED_AFTER_TABLE = new Set([
   'LEFT', 'RIGHT', 'FULL', 'CROSS', 'ON', 'USING', 'POSITIONAL', 'LATERAL',
   'UNION', 'INTERSECT', 'EXCEPT',
 ])
+
+// SQL from other dialects that the parser does not support, keyed by the word
+// that starts it. Reported by name instead of as a generic unexpected token.
+export const UNSUPPORTED_SYNTAX = new Map([
+  ['QUALIFY', { name: 'QUALIFY', hint: 'Filter the window result in an outer query' }],
+  ['WINDOW', { name: 'Named WINDOW', hint: 'Write the window inline in OVER (...)' }],
+  ['FETCH', { name: 'FETCH FIRST', hint: 'Use LIMIT' }],
+  ['NATURAL', { name: 'NATURAL JOIN', hint: 'Use JOIN ... USING (...)' }],
+  ['ROLLUP', { name: 'GROUP BY ROLLUP', hint: 'Use UNION ALL of separate GROUP BY queries' }],
+  ['CUBE', { name: 'GROUP BY CUBE', hint: 'Use UNION ALL of separate GROUP BY queries' }],
+  ['ANY', { name: 'ANY (...)' }],
+  ['SOME', { name: 'SOME (...)' }],
+])
+
+export const UNSUPPORTED_COMPARISONS = new Map([
+  ['REGEXP', { name: 'REGEXP operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
+  ['RLIKE', { name: 'RLIKE operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
+])
+
+// Statements other than SELECT, reported when they start the query.
+export const UNSUPPORTED_STATEMENTS = new Set([
+  'DESCRIBE', 'DESC', 'EXPLAIN', 'INSERT', 'UPDATE', 'DELETE', 'CREATE',
+  'DROP', 'ALTER', 'PRAGMA', 'SET', 'COPY', 'ATTACH',
+])

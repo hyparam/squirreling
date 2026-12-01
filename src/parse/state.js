@@ -1,4 +1,5 @@
-import { SyntaxError, UnexpectedDotError } from '../validation/parseErrors.js'
+import { UNSUPPORTED_STATEMENTS, UNSUPPORTED_SYNTAX } from '../validation/keywords.js'
+import { SyntaxError, UnexpectedDotError, UnsupportedStatementError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
 
 /**
  * @import { ParserState, Token, TokenType } from '../types.js'
@@ -72,9 +73,10 @@ export function expect(state, type, expected) {
  * Helper function to create consistent parser error messages.
  * @param {ParserState} state
  * @param {string} expected - Description of what was expected
+ * @param {boolean} [clauseBoundary]
  * @returns {ParseError}
  */
-export function parseError(state, expected) {
+export function parseError(state, expected, clauseBoundary = false) {
   const tok = current(state)
   const prevToken = state.tokens[state.pos - 1]
   const after = prevToken?.originalValue ?? prevToken?.value
@@ -85,5 +87,47 @@ export function parseError(state, expected) {
       return new UnexpectedDotError({ dottedName, positionStart: prevToken.positionStart, positionEnd: nextToken.positionEnd })
     }
   }
+  const unsupported = unsupportedSyntaxError(state, clauseBoundary)
+  if (unsupported) return unsupported
   return new SyntaxError({ expected, after, ...tok })
+}
+
+/**
+ * Names syntax from other dialects when the parser stops on it, instead of
+ * reporting a generic unexpected token.
+ * @param {ParserState} state
+ * @param {boolean} clauseBoundary
+ * @returns {ParseError | undefined}
+ */
+export function unsupportedSyntaxError(state, clauseBoundary) {
+  const tok = current(state)
+  const word = wordOf(tok)
+  if (word && state.pos === 0 && UNSUPPORTED_STATEMENTS.has(word)) {
+    return new UnsupportedStatementError({ statement: word, ...tok })
+  }
+  // The GROUP BY parser recognizes these only in grouping expressions.
+  if (!clauseBoundary || word === 'CUBE' || word === 'ROLLUP' || word === 'ANY' || word === 'SOME') return
+  const syntax = word && UNSUPPORTED_SYNTAX.get(word)
+  if (syntax) {
+    if (word === 'FETCH' && wordOf(peekToken(state, 1)) !== 'FIRST') return
+    if (word === 'NATURAL' && wordOf(peekToken(state, 1)) !== 'JOIN') return
+    return new UnsupportedSyntaxError({ ...syntax, ...tok })
+  }
+  const prevToken = state.tokens[state.pos - 1]
+  const prevWord = prevToken && wordOf(prevToken)
+  // SELECT TOP n parses TOP as a column, then stops on n
+  const selectTok = state.tokens[state.pos - 2]
+  if (tok.type === 'number' && prevWord === 'TOP' && selectTok?.type === 'keyword' && (selectTok.value === 'SELECT' || selectTok.value === 'DISTINCT')) {
+    return new UnsupportedSyntaxError({ name: 'SELECT TOP', hint: 'Use LIMIT', ...prevToken })
+  }
+}
+
+/**
+ * @param {Token} tok
+ * @returns {string | undefined}
+ */
+export function wordOf(tok) {
+  // Quotes and escaped quotes make the source span longer than the decoded name.
+  if (tok.type === 'identifier' && tok.positionEnd - tok.positionStart !== tok.value.length) return
+  if (tok.type === 'identifier' || tok.type === 'keyword') return tok.value.toUpperCase()
 }
