@@ -105,7 +105,8 @@ function unsupportedSyntaxError(state, clauseBoundary) {
   if (word && state.pos === 0 && UNSUPPORTED_STATEMENTS.has(word)) {
     return new UnsupportedStatementError({ statement: word, ...tok })
   }
-  if (!clauseBoundary) return
+  // The GROUP BY parser recognizes these only in grouping expressions.
+  if (!clauseBoundary || word === 'CUBE' || word === 'ROLLUP') return
   const syntax = word && UNSUPPORTED_SYNTAX.get(word)
   if (syntax) {
     return new UnsupportedSyntaxError({ ...syntax, ...tok })

@@ -126,6 +126,13 @@ describe('parseSql error handling', () => {
         .toThrow('GROUPING SETS is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
     })
 
+    it('should report trailing grouping keywords as unexpected', () => {
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE a = 1 OR b = 2 cube' }))
+        .toThrow('Expected end of query after "2" but found "cube" at position 37')
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE a = 1 OR b = 2 rollup' }))
+        .toThrow('Expected end of query after "2" but found "rollup" at position 37')
+    })
+
     it('should still allow these words as identifiers', () => {
       expect(() => parseSql({ query: 'SELECT window, fetch, natural, regexp, top, any FROM t' })).not.toThrow()
       expect(() => parseSql({ query: 'SELECT a AS qualify FROM t AS natural' })).not.toThrow()
