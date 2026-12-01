@@ -111,7 +111,6 @@ export function unsupportedSyntaxError(state, clauseBoundary) {
   if (syntax) {
     if (word === 'FETCH' && wordOf(peekToken(state, 1)) !== 'FIRST') return
     if (word === 'NATURAL' && wordOf(peekToken(state, 1)) !== 'JOIN') return
-    if (word === 'SIMILAR' && wordOf(peekToken(state, 1)) !== 'TO') return
     return new UnsupportedSyntaxError({ ...syntax, ...tok })
   }
   const prevToken = state.tokens[state.pos - 1]

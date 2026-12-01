@@ -41,13 +41,15 @@ export const UNSUPPORTED_SYNTAX = new Map([
   ['WINDOW', { name: 'Named WINDOW', hint: 'Write the window inline in OVER (...)' }],
   ['FETCH', { name: 'FETCH FIRST', hint: 'Use LIMIT' }],
   ['NATURAL', { name: 'NATURAL JOIN', hint: 'Use JOIN ... USING (...)' }],
-  ['SIMILAR', { name: 'SIMILAR TO', hint: 'Use REGEXP_LIKE(string, pattern)' }],
-  ['REGEXP', { name: 'REGEXP operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
-  ['RLIKE', { name: 'RLIKE operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
   ['ROLLUP', { name: 'GROUP BY ROLLUP', hint: 'Use UNION ALL of separate GROUP BY queries' }],
   ['CUBE', { name: 'GROUP BY CUBE', hint: 'Use UNION ALL of separate GROUP BY queries' }],
   ['ANY', { name: 'ANY (...)' }],
   ['SOME', { name: 'SOME (...)' }],
+])
+
+export const UNSUPPORTED_COMPARISONS = new Map([
+  ['REGEXP', { name: 'REGEXP operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
+  ['RLIKE', { name: 'RLIKE operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
 ])
 
 // Statements other than SELECT, reported when they start the query.
