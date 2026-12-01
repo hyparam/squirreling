@@ -1,9 +1,9 @@
 import { expectNoAggregate } from '../validation/aggregates.js'
 import { isTableFunction, validateFunctionArgs } from '../validation/functions.js'
-import { ParseError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
+import { ParseError } from '../validation/parseErrors.js'
 import { parseExpression } from './expression.js'
 import { isTableFunctionStart, parseFromFunction, parseStatement, parseTableAlias, tableFunctionColumnCount, tableFunctionDefaultColumns } from './parse.js'
-import { consume, current, expect, match, wordOf } from './state.js'
+import { consume, current, expect, match } from './state.js'
 
 /**
  * @import { ExprNode, FromFunction, FromSubquery, JoinClause, JoinType, ParserState } from '../types.js'
@@ -131,7 +131,6 @@ export function parseJoins(state) {
       continue
     }
 
-    const precedingToken = state.tokens[state.pos - 1]
     // Check for join keywords
     /** @type {JoinType} */
     let joinType = 'INNER'
@@ -186,9 +185,6 @@ export function parseJoins(state) {
       /** @type {ExprNode | undefined} */
       let condition
       if (joinType !== 'CROSS') {
-        if (wordOf(precedingToken) === 'NATURAL' && current(state).value !== 'ON') {
-          throw new UnsupportedSyntaxError({ name: 'NATURAL JOIN', hint: 'Use JOIN ... USING (...)', ...precedingToken })
-        }
         expect(state, 'keyword', 'ON')
         condition = parseExpression(state)
         expectNoAggregate(condition, 'JOIN ON')
@@ -275,9 +271,6 @@ export function parseJoins(state) {
         }
         expect(state, 'paren', ')')
       } else {
-        if (wordOf(precedingToken) === 'NATURAL' && current(state).value !== 'ON') {
-          throw new UnsupportedSyntaxError({ name: 'NATURAL JOIN', hint: 'Use JOIN ... USING (...)', ...precedingToken })
-        }
         expect(state, 'keyword', 'ON')
         condition = parseExpression(state)
         expectNoAggregate(condition, 'JOIN ON')

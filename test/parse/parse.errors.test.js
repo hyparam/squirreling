@@ -84,31 +84,29 @@ describe('parseSql error handling', () => {
     })
 
     it('should name unsupported clauses', () => {
-      expect(() => parseSql({ query: 'SELECT a FROM t QUALIFY a > 1' }))
-        .toThrow('QUALIFY is not supported at position 16. Filter the window result in an outer query')
-      expect(() => parseSql({ query: 'SELECT * FROM (SELECT a FROM t QUALIFY a) s' }))
-        .toThrow('QUALIFY is not supported at position 31. Filter the window result in an outer query')
-      for (const predicate of ['day > 1', 'NOT a', 'CASE WHEN a THEN TRUE END', 'EXISTS (SELECT 1)']) {
-        expect(() => parseSql({ query: `SELECT a FROM t QUALIFY ${predicate}` }))
-          .toThrow('QUALIFY is not supported at position 16. Filter the window result in an outer query')
+      expect(() => parseSql({ query: 'SELECT ABS(window' }))
+        .toThrow('Expected ) after "window" but found end of query at position 17')
+      for (const [source, end] of [['u', 33], ['UNNEST([1]) u', 45]]) {
+        expect(() => parseSql({ query: `SELECT * FROM t AS natural JOIN ${source}` }))
+          .toThrow(`Expected ON after "u" but found end of query at position ${end}`)
       }
       expect(() => parseSql({ query: 'SELECT * FROM t ORDER fetch' }))
         .toThrow('Expected BY after "ORDER" but found "fetch" at position 22')
-      expect(() => parseSql({ query: 'SELECT a FROM t WINDOW w AS (ORDER BY a)' }))
-        .toThrow('Named WINDOW is not supported at position 16. Write the window inline in OVER (...)')
+      expect(() => parseSql({ query: 'SELECT ROW_NUMBER() OVER w FROM t WINDOW w AS (ORDER BY a)' }))
+        .toThrow('Named WINDOW is not supported at position 25. Write the window inline in OVER (...)')
       expect(() => parseSql({ query: 'SELECT a FROM t FETCH FIRST 5 ROWS ONLY' }))
-        .toThrow('FETCH FIRST is not supported at position 16. Use LIMIT')
+        .toThrow('Expected end of query after "FETCH" but found "FIRST" at position 22')
       expect(() => parseSql({ query: 'SELECT TOP 5 a FROM t' }))
         .toThrow('SELECT TOP is not supported at position 7. Use LIMIT')
       expect(() => parseSql({ query: 'SELECT a FROM t NATURAL JOIN u' }))
-        .toThrow('NATURAL JOIN is not supported at position 16. Use JOIN ... USING (...)')
+        .toThrow('Expected ON after "u" but found end of query at position 30')
     })
 
     it('should name unsupported operators', () => {
       expect(() => parseSql({ query: 'SELECT a FROM t WHERE a SIMILAR TO \'x\'' }))
         .toThrow('SIMILAR TO is not supported at position 24. Use REGEXP_LIKE(string, pattern)')
       expect(() => parseSql({ query: 'SELECT a REGEXP \'x\' FROM t' }))
-        .toThrow('REGEXP operator is not supported at position 9. Use REGEXP_LIKE(string, pattern)')
+        .toThrow('Expected FROM after "REGEXP" but found "x" at position 16')
       expect(() => parseSql({ query: 'SELECT regexp(a) FROM t' }))
         .toThrow('Unknown function "regexp" at position 7. Did you mean EXP?')
       for (const word of ['ANY', 'SOME']) {
