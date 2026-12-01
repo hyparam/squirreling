@@ -102,7 +102,15 @@ describe('parseSql error handling', () => {
         .toThrow('Expected ON after "u" but found end of query at position 30')
     })
 
+    it('accepts top as the final column in a subquery', () => {
+      expect(() => parseSql({ query: 'SELECT (SELECT top) FROM t' })).not.toThrow()
+    })
+
     it('requires both words before naming unsupported syntax', () => {
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE x = 1 fetch first 5 rows only' }))
+        .toThrow('FETCH FIRST is not supported at position 28. Use LIMIT')
+      expect(() => parseSql({ query: 'SELECT * FROM t WHERE x = 1 fetch' }))
+        .toThrow('Expected end of query after "1" but found "fetch" at position 28')
       expect(() => parseSql({ query: 'SELECT * FROM t WHERE x = 1 NATURAL' }))
         .toThrow('Expected end of query after "1" but found "NATURAL" at position 28')
       expect(() => parseSql({ query: 'SELECT * FROM t WHERE x = 1 SIMILAR' }))

@@ -109,6 +109,7 @@ export function unsupportedSyntaxError(state, clauseBoundary) {
   if (!clauseBoundary || word === 'CUBE' || word === 'ROLLUP' || word === 'ANY' || word === 'SOME') return
   const syntax = word && UNSUPPORTED_SYNTAX.get(word)
   if (syntax) {
+    if (word === 'FETCH' && wordOf(peekToken(state, 1)) !== 'FIRST') return
     if (word === 'NATURAL' && wordOf(peekToken(state, 1)) !== 'JOIN') return
     if (word === 'SIMILAR' && wordOf(peekToken(state, 1)) !== 'TO') return
     return new UnsupportedSyntaxError({ ...syntax, ...tok })
@@ -117,7 +118,7 @@ export function unsupportedSyntaxError(state, clauseBoundary) {
   const prevWord = prevToken && wordOf(prevToken)
   // SELECT TOP n parses TOP as a column, then stops on n
   const selectTok = state.tokens[state.pos - 2]
-  if (prevWord === 'TOP' && selectTok?.type === 'keyword' && (selectTok.value === 'SELECT' || selectTok.value === 'DISTINCT')) {
+  if (tok.type === 'number' && prevWord === 'TOP' && selectTok?.type === 'keyword' && (selectTok.value === 'SELECT' || selectTok.value === 'DISTINCT')) {
     return new UnsupportedSyntaxError({ name: 'SELECT TOP', hint: 'Use LIMIT', ...prevToken })
   }
 }
