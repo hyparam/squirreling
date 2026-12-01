@@ -148,7 +148,7 @@ describe('parseSql error handling', () => {
         .toThrow('GROUP BY ROLLUP is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
       expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY CUBE(a)' }))
         .toThrow('GROUP BY CUBE is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
-      expect(() => parseSql({ query: "SELECT a FROM t GROUP BY cube '('" }))
+      expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY cube \'(\'' }))
         .toThrow('Expected end of query after "cube" but found "(" at position 30')
       expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY GROUPING SETS ((a))' }))
         .toThrow('GROUPING SETS is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
