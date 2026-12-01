@@ -34,7 +34,7 @@ export function parseSql({ query, functions }) {
 
   const tok = current(state)
   if (tok.type !== 'eof') {
-    if (state.tokens[state.pos - 1]?.type === 'semicolon') {
+    if (tok.type !== 'semicolon' && state.tokens[state.pos - 1]?.type === 'semicolon') {
       throw new ParseError({
         message: `Only one statement is supported per query, found another at position ${tok.positionStart}`,
         ...tok,
@@ -683,7 +683,7 @@ export function parseTableAlias(state) {
   }
   // Check for implicit alias (identifier not in reserved list)
   const maybeAlias = current(state)
-  if (maybeAlias.type === 'identifier' && !RESERVED_AFTER_TABLE.has(maybeAlias.value.toUpperCase()) && !startsUnsupportedSyntax(state)) {
+  if (maybeAlias.type === 'identifier' && !RESERVED_AFTER_TABLE.has(maybeAlias.value.toUpperCase())) {
     consume(state)
     return maybeAlias.value
   }
@@ -710,30 +710,9 @@ function parseAs(state) {
   } else {
     // Implicit alias SELECT UPPER(name) name_upper
     const maybeAlias = current(state)
-    if (maybeAlias.type === 'identifier' && !RESERVED_AFTER_COLUMN.has(maybeAlias.value.toUpperCase()) && !startsUnsupportedSyntax(state)) {
+    if (maybeAlias.type === 'identifier' && !RESERVED_AFTER_COLUMN.has(maybeAlias.value.toUpperCase())) {
       consume(state)
       return maybeAlias.value
     }
   }
-}
-
-const JOIN_START = new Set(['JOIN', 'INNER', 'LEFT', 'RIGHT', 'FULL', 'CROSS'])
-
-/**
- * Whether the current identifier starts unsupported syntax (QUALIFY a > 1,
- * FETCH FIRST, a REGEXP 'x') rather than being an implicit alias. An alias is
- * followed by a keyword or the end of its list; the syntax is followed by its
- * operand. NATURAL counts as syntax only before a join keyword.
- *
- * @param {ParserState} state
- * @returns {boolean}
- */
-function startsUnsupportedSyntax(state) {
-  const word = wordOf(current(state))
-  if (!word || !UNSUPPORTED_SYNTAX.has(word)) return false
-  const next = peekToken(state, 1)
-  if (word === 'QUALIFY' && next.type === 'keyword') return ['NOT', 'CASE', 'EXISTS', 'TRUE', 'FALSE', 'NULL', 'INTERVAL'].includes(next.value)
-  if (word === 'NATURAL') return next.type === 'keyword' && JOIN_START.has(next.value)
-  return next.type !== 'keyword' && next.type !== 'eof' && next.type !== 'semicolon' &&
-    next.type !== 'comma' && !(next.type === 'paren' && next.value === ')')
 }

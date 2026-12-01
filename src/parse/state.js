@@ -63,7 +63,7 @@ export function match(state, type, expected) {
 export function expect(state, type, expected) {
   const tok = current(state)
   if (tok.type !== type || expected && tok.value !== expected) {
-    throw parseError(state, expected ?? type)
+    throw parseError(state, expected ?? type, expected === ')')
   }
   consume(state)
   return tok
@@ -112,6 +112,8 @@ function unsupportedSyntaxError(state, clauseBoundary) {
   }
   const prevToken = state.tokens[state.pos - 1]
   const prevWord = prevToken && wordOf(prevToken)
+  const previousSyntax = prevWord && UNSUPPORTED_SYNTAX.get(prevWord)
+  if (previousSyntax) return new UnsupportedSyntaxError({ ...previousSyntax, ...prevToken })
   if (word === 'SETS' && prevWord === 'GROUPING') {
     return new UnsupportedSyntaxError({
       name: 'GROUPING SETS',

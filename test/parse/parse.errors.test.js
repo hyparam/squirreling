@@ -86,7 +86,9 @@ describe('parseSql error handling', () => {
     it('should name unsupported clauses', () => {
       expect(() => parseSql({ query: 'SELECT a FROM t QUALIFY a > 1' }))
         .toThrow('QUALIFY is not supported at position 16. Filter the window result in an outer query')
-      for (const predicate of ['NOT a', 'CASE WHEN a THEN TRUE END', 'EXISTS (SELECT 1)']) {
+      expect(() => parseSql({ query: 'SELECT * FROM (SELECT a FROM t QUALIFY a) s' }))
+        .toThrow('QUALIFY is not supported at position 31. Filter the window result in an outer query')
+      for (const predicate of ['day > 1', 'NOT a', 'CASE WHEN a THEN TRUE END', 'EXISTS (SELECT 1)']) {
         expect(() => parseSql({ query: `SELECT a FROM t QUALIFY ${predicate}` }))
           .toThrow('QUALIFY is not supported at position 16. Filter the window result in an outer query')
       }
@@ -132,6 +134,8 @@ describe('parseSql error handling', () => {
     })
 
     it('should allow these words as implicit aliases', () => {
+      expect(() => parseSql({ query: 'SELECT * FROM UNNEST([1]) fetch(x)' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT * FROM t natural JOIN u ON natural.id = u.id' })).not.toThrow()
       expect(() => parseSql({ query: 'SELECT a qualify, b fetch, c regexp FROM t window' })).not.toThrow()
       expect(() => parseSql({ query: 'SELECT * FROM t qualify JOIN u ON qualify.a = u.a' })).not.toThrow()
       expect(() => parseSql({ query: 'SELECT * FROM t "natural" JOIN u ON "natural".id = u.id' })).not.toThrow()
