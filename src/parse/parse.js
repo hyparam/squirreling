@@ -442,7 +442,7 @@ function parseSelect(state) {
             positionEnd: peekToken(state, 1).positionEnd,
           })
         }
-        if ((word === 'ROLLUP' || word === 'CUBE') && peekToken(state, 1).value === '(' && !isKnownFunction(word, state.functions)) {
+        if ((word === 'ROLLUP' || word === 'CUBE') && peekToken(state, 1).type === 'paren' && peekToken(state, 1).value === '(' && !isKnownFunction(word, state.functions)) {
           const syntax = UNSUPPORTED_SYNTAX.get(word)
           if (syntax) throw new UnsupportedSyntaxError({ ...syntax, ...tok })
         }
