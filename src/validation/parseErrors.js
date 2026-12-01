@@ -1,5 +1,4 @@
 import { FUNCTION_SIGNATURES } from './functions.js'
-import { UNSUPPORTED_SYNTAX } from './keywords.js'
 
 /** Well-known window functions that are not supported */
 const WINDOW_FUNCTIONS = new Set([
@@ -107,7 +106,7 @@ export class UnsupportedSyntaxError extends ParseError {
   /**
    * @param {Object} options
    * @param {string} options.name - The unsupported construct (e.g., 'QUALIFY')
-   * @param {string} options.hint - What to write instead
+   * @param {string} [options.hint] - What to write instead
    * @param {number} options.positionStart
    * @param {number} options.positionEnd
    */
@@ -138,11 +137,11 @@ export class UnsupportedStatementError extends ParseError {
 /**
  * @param {string} name
  * @param {number} positionStart
- * @param {string} hint
+ * @param {string} [hint]
  * @returns {string}
  */
 function unsupportedMessage(name, positionStart, hint) {
-  return `${name} is not supported at position ${positionStart}. ${hint}`
+  return `${name} is not supported at position ${positionStart}.${hint ? ` ${hint}` : ''}`
 }
 
 /**
@@ -157,11 +156,8 @@ export class UnknownFunctionError extends ParseError {
    */
   constructor({ funcName, positionStart, positionEnd }) {
     const upper = funcName.toUpperCase()
-    const syntax = UNSUPPORTED_SYNTAX.get(upper)
     let message
-    if (syntax) {
-      message = unsupportedMessage(syntax.name, positionStart, syntax.hint)
-    } else if (WINDOW_FUNCTIONS.has(upper)) {
+    if (WINDOW_FUNCTIONS.has(upper)) {
       message = `Window function "${funcName}" is not supported at position ${positionStart}`
     } else {
       const suggestions = suggestFunctions(funcName)

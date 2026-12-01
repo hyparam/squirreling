@@ -86,6 +86,12 @@ describe('parseSql error handling', () => {
     it('should name unsupported clauses', () => {
       expect(() => parseSql({ query: 'SELECT a FROM t QUALIFY a > 1' }))
         .toThrow('QUALIFY is not supported at position 16. Filter the window result in an outer query')
+      for (const predicate of ['NOT a', 'CASE WHEN a THEN TRUE END', 'EXISTS (SELECT 1)']) {
+        expect(() => parseSql({ query: `SELECT a FROM t QUALIFY ${predicate}` }))
+          .toThrow('QUALIFY is not supported at position 16. Filter the window result in an outer query')
+      }
+      expect(() => parseSql({ query: 'SELECT * FROM t ORDER fetch' }))
+        .toThrow('Expected BY after "ORDER" but found "fetch" at position 22')
       expect(() => parseSql({ query: 'SELECT a FROM t WINDOW w AS (ORDER BY a)' }))
         .toThrow('Named WINDOW is not supported at position 16. Write the window inline in OVER (...)')
       expect(() => parseSql({ query: 'SELECT a FROM t FETCH FIRST 5 ROWS ONLY' }))
@@ -101,8 +107,14 @@ describe('parseSql error handling', () => {
         .toThrow('SIMILAR TO is not supported at position 24. Use REGEXP_LIKE(string, pattern)')
       expect(() => parseSql({ query: 'SELECT a REGEXP \'x\' FROM t' }))
         .toThrow('REGEXP operator is not supported at position 9. Use REGEXP_LIKE(string, pattern)')
+      expect(() => parseSql({ query: 'SELECT regexp(a) FROM t' }))
+        .toThrow('Unknown function "regexp" at position 7. Did you mean EXP?')
+      for (const word of ['ANY', 'SOME']) {
+        expect(() => parseSql({ query: `SELECT a FROM t WHERE a > ${word}(b)` }))
+          .toThrow(`${word} (...) is not supported at position 26.`)
+      }
       expect(() => parseSql({ query: 'SELECT a FROM t WHERE a = ANY(b)' }))
-        .toThrow('ANY (...) is not supported at position 26. Use IN (...)')
+        .toThrow('ANY (...) is not supported at position 26.')
     })
 
     it('should name unsupported grouping', () => {
@@ -122,6 +134,7 @@ describe('parseSql error handling', () => {
     it('should allow these words as implicit aliases', () => {
       expect(() => parseSql({ query: 'SELECT a qualify, b fetch, c regexp FROM t window' })).not.toThrow()
       expect(() => parseSql({ query: 'SELECT * FROM t qualify JOIN u ON qualify.a = u.a' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT * FROM t "natural" JOIN u ON "natural".id = u.id' })).not.toThrow()
       expect(() => parseSql({ query: 'SELECT * FROM t natural WHERE natural.a = 1' })).not.toThrow()
       expect(() => parseSql({ query: 'SELECT (SELECT a similar FROM t) x FROM u' })).not.toThrow()
     })

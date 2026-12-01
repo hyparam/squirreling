@@ -73,9 +73,10 @@ export function expect(state, type, expected) {
  * Helper function to create consistent parser error messages.
  * @param {ParserState} state
  * @param {string} expected - Description of what was expected
+ * @param {boolean} [clauseBoundary]
  * @returns {ParseError}
  */
-export function parseError(state, expected) {
+export function parseError(state, expected, clauseBoundary = false) {
   const tok = current(state)
   const prevToken = state.tokens[state.pos - 1]
   const after = prevToken?.originalValue ?? prevToken?.value
@@ -86,7 +87,7 @@ export function parseError(state, expected) {
       return new UnexpectedDotError({ dottedName, positionStart: prevToken.positionStart, positionEnd: nextToken.positionEnd })
     }
   }
-  const unsupported = unsupportedSyntaxError(state)
+  const unsupported = unsupportedSyntaxError(state, clauseBoundary)
   if (unsupported) return unsupported
   return new SyntaxError({ expected, after, ...tok })
 }
@@ -95,14 +96,16 @@ export function parseError(state, expected) {
  * Names syntax from other dialects when the parser stops on it, instead of
  * reporting a generic unexpected token.
  * @param {ParserState} state
+ * @param {boolean} clauseBoundary
  * @returns {ParseError | undefined}
  */
-function unsupportedSyntaxError(state) {
+function unsupportedSyntaxError(state, clauseBoundary) {
   const tok = current(state)
   const word = wordOf(tok)
   if (word && state.pos === 0 && UNSUPPORTED_STATEMENTS.has(word)) {
     return new UnsupportedStatementError({ statement: word, ...tok })
   }
+  if (!clauseBoundary) return
   const syntax = word && UNSUPPORTED_SYNTAX.get(word)
   if (syntax) {
     return new UnsupportedSyntaxError({ ...syntax, ...tok })
@@ -128,6 +131,8 @@ function unsupportedSyntaxError(state) {
  * @param {Token} tok
  * @returns {string | undefined}
  */
-function wordOf(tok) {
+export function wordOf(tok) {
+  // Quotes and escaped quotes make the source span longer than the decoded name.
+  if (tok.type === 'identifier' && tok.positionEnd - tok.positionStart !== tok.value.length) return
   if (tok.type === 'identifier' || tok.type === 'keyword') return tok.value.toUpperCase()
 }

@@ -1,11 +1,11 @@
 import { derivedAlias } from '../expression/alias.js'
 import { expectNoAggregate, findAggregate } from '../validation/aggregates.js'
-import { isTableFunction, validateFunctionArgs } from '../validation/functions.js'
+import { isKnownFunction, isTableFunction, validateFunctionArgs } from '../validation/functions.js'
 import { RESERVED_AFTER_COLUMN, RESERVED_AFTER_TABLE, UNSUPPORTED_SYNTAX } from '../validation/keywords.js'
-import { ParseError } from '../validation/parseErrors.js'
+import { ParseError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
 import { parseExpression } from './expression.js'
 import { parseJoins } from './joins.js'
-import { consume, current, expect, match, parseError, peekToken } from './state.js'
+import { consume, current, expect, match, parseError, peekToken, wordOf } from './state.js'
 import { tokenizeSql } from './tokenize.js'
 
 /**
@@ -40,7 +40,7 @@ export function parseSql({ query, functions }) {
         ...tok,
       })
     }
-    throw parseError(state, 'end of query')
+    throw parseError(state, 'end of query', true)
   }
 
   return stmt
@@ -368,7 +368,7 @@ function parseSelect(state) {
         tok.type === 'paren' && tok.value === ')' ||
         tok.type === 'keyword' && CONTINUATION_KEYWORDS.has(tok.value)
       if (!isContinuation) {
-        throw parseError(state, 'FROM')
+        throw parseError(state, 'FROM', true)
       }
     }
   }
@@ -430,6 +430,12 @@ function parseSelect(state) {
       groupBy.push(...expandGroupByAll(columns, tok.positionStart, tok.positionEnd))
     } else {
       while (true) {
+        const tok = current(state)
+        const word = wordOf(tok)
+        if ((word === 'ROLLUP' || word === 'CUBE') && peekToken(state, 1).value === '(' && !isKnownFunction(word, state.functions)) {
+          const syntax = UNSUPPORTED_SYNTAX.get(word)
+          if (syntax) throw new UnsupportedSyntaxError({ ...syntax, ...tok })
+        }
         const expr = resolvePositionalRef(parseExpression(state), columns, 'GROUP BY')
         expectNoAggregate(expr, 'GROUP BY')
         groupBy.push(expr)
@@ -723,9 +729,10 @@ const JOIN_START = new Set(['JOIN', 'INNER', 'LEFT', 'RIGHT', 'FULL', 'CROSS'])
  * @returns {boolean}
  */
 function startsUnsupportedSyntax(state) {
-  const word = current(state).value.toUpperCase()
-  if (!UNSUPPORTED_SYNTAX.has(word)) return false
+  const word = wordOf(current(state))
+  if (!word || !UNSUPPORTED_SYNTAX.has(word)) return false
   const next = peekToken(state, 1)
+  if (word === 'QUALIFY' && next.type === 'keyword') return ['NOT', 'CASE', 'EXISTS', 'TRUE', 'FALSE', 'NULL', 'INTERVAL'].includes(next.value)
   if (word === 'NATURAL') return next.type === 'keyword' && JOIN_START.has(next.value)
   return next.type !== 'keyword' && next.type !== 'eof' && next.type !== 'semicolon' &&
     next.type !== 'comma' && !(next.type === 'paren' && next.value === ')')

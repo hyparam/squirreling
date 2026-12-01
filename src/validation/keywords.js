@@ -46,8 +46,8 @@ export const UNSUPPORTED_SYNTAX = new Map([
   ['RLIKE', { name: 'RLIKE operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
   ['ROLLUP', { name: 'GROUP BY ROLLUP', hint: 'Use UNION ALL of separate GROUP BY queries' }],
   ['CUBE', { name: 'GROUP BY CUBE', hint: 'Use UNION ALL of separate GROUP BY queries' }],
-  ['ANY', { name: 'ANY (...)', hint: 'Use IN (...)' }],
-  ['SOME', { name: 'SOME (...)', hint: 'Use IN (...)' }],
+  ['ANY', { name: 'ANY (...)' }],
+  ['SOME', { name: 'SOME (...)' }],
 ])
 
 // Statements other than SELECT, reported when they start the query.
