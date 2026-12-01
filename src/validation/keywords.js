@@ -25,6 +25,7 @@ export const RESERVED_KEYWORDS = new Set([
 export const RESERVED_AFTER_COLUMN = new Set([
   'FROM', 'WHERE', 'GROUP', 'HAVING', 'ORDER', 'LIMIT', 'OFFSET',
   'UNION', 'INTERSECT', 'EXCEPT',
+  'QUALIFY', 'WINDOW', 'FETCH', 'SIMILAR', 'REGEXP', 'RLIKE',
 ])
 
 // Keywords that cannot be used as table aliases
@@ -32,4 +33,27 @@ export const RESERVED_AFTER_TABLE = new Set([
   'WHERE', 'GROUP', 'HAVING', 'ORDER', 'LIMIT', 'OFFSET', 'JOIN', 'INNER',
   'LEFT', 'RIGHT', 'FULL', 'CROSS', 'ON', 'USING', 'POSITIONAL', 'LATERAL',
   'UNION', 'INTERSECT', 'EXCEPT',
+  'QUALIFY', 'WINDOW', 'FETCH', 'NATURAL',
+])
+
+// SQL from other dialects that the parser does not support, keyed by the word
+// that starts it. Reported by name instead of as a generic unexpected token.
+export const UNSUPPORTED_SYNTAX = new Map([
+  ['QUALIFY', { name: 'QUALIFY', hint: 'Filter the window result in an outer query' }],
+  ['WINDOW', { name: 'Named WINDOW', hint: 'Write the window inline in OVER (...)' }],
+  ['FETCH', { name: 'FETCH FIRST', hint: 'Use LIMIT' }],
+  ['NATURAL', { name: 'NATURAL JOIN', hint: 'Use JOIN ... USING (...)' }],
+  ['SIMILAR', { name: 'SIMILAR TO', hint: 'Use REGEXP_LIKE(string, pattern)' }],
+  ['REGEXP', { name: 'REGEXP operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
+  ['RLIKE', { name: 'RLIKE operator', hint: 'Use REGEXP_LIKE(string, pattern)' }],
+  ['ROLLUP', { name: 'GROUP BY ROLLUP', hint: 'Use UNION ALL of separate GROUP BY queries' }],
+  ['CUBE', { name: 'GROUP BY CUBE', hint: 'Use UNION ALL of separate GROUP BY queries' }],
+  ['ANY', { name: 'ANY (...)', hint: 'Use IN (...)' }],
+  ['SOME', { name: 'SOME (...)', hint: 'Use IN (...)' }],
+])
+
+// Statements other than SELECT, reported when they start the query.
+export const UNSUPPORTED_STATEMENTS = new Set([
+  'DESCRIBE', 'DESC', 'EXPLAIN', 'INSERT', 'UPDATE', 'DELETE', 'CREATE',
+  'DROP', 'ALTER', 'PRAGMA', 'SET', 'COPY', 'ATTACH',
 ])

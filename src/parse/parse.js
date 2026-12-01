@@ -34,6 +34,12 @@ export function parseSql({ query, functions }) {
 
   const tok = current(state)
   if (tok.type !== 'eof') {
+    if (state.tokens[state.pos - 1]?.type === 'semicolon') {
+      throw new ParseError({
+        message: `Only one statement is supported per query, found another at position ${tok.positionStart}`,
+        ...tok,
+      })
+    }
     throw parseError(state, 'end of query')
   }
 

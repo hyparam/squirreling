@@ -1,4 +1,5 @@
 import { FUNCTION_SIGNATURES } from './functions.js'
+import { UNSUPPORTED_SYNTAX } from './keywords.js'
 
 /** Well-known window functions that are not supported */
 const WINDOW_FUNCTIONS = new Set([
@@ -100,6 +101,51 @@ export class UnexpectedCharError extends ParseError {
 }
 
 /**
+ * Error for SQL syntax from other dialects that the parser recognizes but does not support.
+ */
+export class UnsupportedSyntaxError extends ParseError {
+  /**
+   * @param {Object} options
+   * @param {string} options.name - The unsupported construct (e.g., 'QUALIFY')
+   * @param {string} options.hint - What to write instead
+   * @param {number} options.positionStart
+   * @param {number} options.positionEnd
+   */
+  constructor({ name, hint, positionStart, positionEnd }) {
+    super({ message: unsupportedMessage(name, positionStart, hint), positionStart, positionEnd })
+  }
+}
+
+/**
+ * Error for a statement other than SELECT or SHOW TABLES.
+ */
+export class UnsupportedStatementError extends ParseError {
+  /**
+   * @param {Object} options
+   * @param {string} options.statement - The leading statement word (e.g., 'DESCRIBE')
+   * @param {number} options.positionStart
+   * @param {number} options.positionEnd
+   */
+  constructor({ statement, positionStart, positionEnd }) {
+    super({
+      message: `${statement} statements are not supported at position ${positionStart}. Only SELECT and SHOW TABLES queries can run`,
+      positionStart,
+      positionEnd,
+    })
+  }
+}
+
+/**
+ * @param {string} name
+ * @param {number} positionStart
+ * @param {string} hint
+ * @returns {string}
+ */
+function unsupportedMessage(name, positionStart, hint) {
+  return `${name} is not supported at position ${positionStart}. ${hint}`
+}
+
+/**
  * Error for unknown/unsupported functions.
  */
 export class UnknownFunctionError extends ParseError {
@@ -111,8 +157,11 @@ export class UnknownFunctionError extends ParseError {
    */
   constructor({ funcName, positionStart, positionEnd }) {
     const upper = funcName.toUpperCase()
+    const syntax = UNSUPPORTED_SYNTAX.get(upper)
     let message
-    if (WINDOW_FUNCTIONS.has(upper)) {
+    if (syntax) {
+      message = unsupportedMessage(syntax.name, positionStart, syntax.hint)
+    } else if (WINDOW_FUNCTIONS.has(upper)) {
       message = `Window function "${funcName}" is not supported at position ${positionStart}`
     } else {
       const suggestions = suggestFunctions(funcName)

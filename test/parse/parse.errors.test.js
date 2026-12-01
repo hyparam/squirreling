@@ -69,7 +69,54 @@ describe('parseSql error handling', () => {
 
     it('should throw error on unexpected tokens after query', () => {
       expect(() => parseSql({ query: 'SELECT * FROM users; SELECT' }))
-        .toThrow('Expected end of query after ";" but found "SELECT" at position 21')
+        .toThrow('Only one statement is supported per query, found another at position 21')
+    })
+  })
+
+  describe('unsupported syntax from other dialects', () => {
+    it('should name unsupported statements', () => {
+      expect(() => parseSql({ query: 'DESCRIBE users' }))
+        .toThrow('DESCRIBE statements are not supported at position 0. Only SELECT and SHOW TABLES queries can run')
+      expect(() => parseSql({ query: 'explain SELECT * FROM users' }))
+        .toThrow('EXPLAIN statements are not supported at position 0. Only SELECT and SHOW TABLES queries can run')
+      expect(() => parseSql({ query: 'INSERT INTO users VALUES (1)' }))
+        .toThrow('INSERT statements are not supported at position 0. Only SELECT and SHOW TABLES queries can run')
+    })
+
+    it('should name unsupported clauses', () => {
+      expect(() => parseSql({ query: 'SELECT a FROM t QUALIFY a > 1' }))
+        .toThrow('QUALIFY is not supported at position 16. Filter the window result in an outer query')
+      expect(() => parseSql({ query: 'SELECT a FROM t WINDOW w AS (ORDER BY a)' }))
+        .toThrow('Named WINDOW is not supported at position 16. Write the window inline in OVER (...)')
+      expect(() => parseSql({ query: 'SELECT a FROM t FETCH FIRST 5 ROWS ONLY' }))
+        .toThrow('FETCH FIRST is not supported at position 16. Use LIMIT')
+      expect(() => parseSql({ query: 'SELECT TOP 5 a FROM t' }))
+        .toThrow('SELECT TOP is not supported at position 7. Use LIMIT')
+      expect(() => parseSql({ query: 'SELECT a FROM t NATURAL JOIN u' }))
+        .toThrow('NATURAL JOIN is not supported at position 16. Use JOIN ... USING (...)')
+    })
+
+    it('should name unsupported operators', () => {
+      expect(() => parseSql({ query: 'SELECT a FROM t WHERE a SIMILAR TO \'x\'' }))
+        .toThrow('SIMILAR TO is not supported at position 24. Use REGEXP_LIKE(string, pattern)')
+      expect(() => parseSql({ query: 'SELECT a REGEXP \'x\' FROM t' }))
+        .toThrow('REGEXP operator is not supported at position 9. Use REGEXP_LIKE(string, pattern)')
+      expect(() => parseSql({ query: 'SELECT a FROM t WHERE a = ANY(b)' }))
+        .toThrow('ANY (...) is not supported at position 26. Use IN (...)')
+    })
+
+    it('should name unsupported grouping', () => {
+      expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY ROLLUP(a)' }))
+        .toThrow('GROUP BY ROLLUP is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
+      expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY CUBE(a)' }))
+        .toThrow('GROUP BY CUBE is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
+      expect(() => parseSql({ query: 'SELECT a FROM t GROUP BY GROUPING SETS ((a))' }))
+        .toThrow('GROUPING SETS is not supported at position 25. Use UNION ALL of separate GROUP BY queries')
+    })
+
+    it('should still allow these words as identifiers', () => {
+      expect(() => parseSql({ query: 'SELECT window, fetch, natural, regexp, top, any FROM t' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT a AS qualify FROM t AS natural' })).not.toThrow()
     })
   })
 

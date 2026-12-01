@@ -1,4 +1,5 @@
-import { SyntaxError, UnexpectedDotError } from '../validation/parseErrors.js'
+import { UNSUPPORTED_STATEMENTS, UNSUPPORTED_SYNTAX } from '../validation/keywords.js'
+import { SyntaxError, UnexpectedDotError, UnsupportedStatementError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
 
 /**
  * @import { ParserState, Token, TokenType } from '../types.js'
@@ -85,5 +86,48 @@ export function parseError(state, expected) {
       return new UnexpectedDotError({ dottedName, positionStart: prevToken.positionStart, positionEnd: nextToken.positionEnd })
     }
   }
+  const unsupported = unsupportedSyntaxError(state)
+  if (unsupported) return unsupported
   return new SyntaxError({ expected, after, ...tok })
+}
+
+/**
+ * Names syntax from other dialects when the parser stops on it, instead of
+ * reporting a generic unexpected token.
+ * @param {ParserState} state
+ * @returns {ParseError | undefined}
+ */
+function unsupportedSyntaxError(state) {
+  const tok = current(state)
+  const word = wordOf(tok)
+  if (word && state.pos === 0 && UNSUPPORTED_STATEMENTS.has(word)) {
+    return new UnsupportedStatementError({ statement: word, ...tok })
+  }
+  const syntax = word && UNSUPPORTED_SYNTAX.get(word)
+  if (syntax) {
+    return new UnsupportedSyntaxError({ ...syntax, ...tok })
+  }
+  const prevToken = state.tokens[state.pos - 1]
+  const prevWord = prevToken && wordOf(prevToken)
+  if (word === 'SETS' && prevWord === 'GROUPING') {
+    return new UnsupportedSyntaxError({
+      name: 'GROUPING SETS',
+      hint: 'Use UNION ALL of separate GROUP BY queries',
+      positionStart: prevToken.positionStart,
+      positionEnd: tok.positionEnd,
+    })
+  }
+  // SELECT TOP n parses TOP as a column, then stops on n
+  const selectTok = state.tokens[state.pos - 2]
+  if (prevWord === 'TOP' && selectTok?.type === 'keyword' && (selectTok.value === 'SELECT' || selectTok.value === 'DISTINCT')) {
+    return new UnsupportedSyntaxError({ name: 'SELECT TOP', hint: 'Use LIMIT', ...prevToken })
+  }
+}
+
+/**
+ * @param {Token} tok
+ * @returns {string | undefined}
+ */
+function wordOf(tok) {
+  if (tok.type === 'identifier' || tok.type === 'keyword') return tok.value.toUpperCase()
 }
