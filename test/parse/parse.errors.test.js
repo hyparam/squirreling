@@ -118,6 +118,13 @@ describe('parseSql error handling', () => {
       expect(() => parseSql({ query: 'SELECT window, fetch, natural, regexp, top, any FROM t' })).not.toThrow()
       expect(() => parseSql({ query: 'SELECT a AS qualify FROM t AS natural' })).not.toThrow()
     })
+
+    it('should allow these words as implicit aliases', () => {
+      expect(() => parseSql({ query: 'SELECT a qualify, b fetch, c regexp FROM t window' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT * FROM t qualify JOIN u ON qualify.a = u.a' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT * FROM t natural WHERE natural.a = 1' })).not.toThrow()
+      expect(() => parseSql({ query: 'SELECT (SELECT a similar FROM t) x FROM u' })).not.toThrow()
+    })
   })
 
   describe('SELECT list errors', () => {

@@ -1,7 +1,7 @@
 import { derivedAlias } from '../expression/alias.js'
 import { expectNoAggregate, findAggregate } from '../validation/aggregates.js'
 import { isTableFunction, validateFunctionArgs } from '../validation/functions.js'
-import { RESERVED_AFTER_COLUMN, RESERVED_AFTER_TABLE } from '../validation/keywords.js'
+import { RESERVED_AFTER_COLUMN, RESERVED_AFTER_TABLE, UNSUPPORTED_SYNTAX } from '../validation/keywords.js'
 import { ParseError } from '../validation/parseErrors.js'
 import { parseExpression } from './expression.js'
 import { parseJoins } from './joins.js'
@@ -677,7 +677,7 @@ export function parseTableAlias(state) {
   }
   // Check for implicit alias (identifier not in reserved list)
   const maybeAlias = current(state)
-  if (maybeAlias.type === 'identifier' && !RESERVED_AFTER_TABLE.has(maybeAlias.value.toUpperCase())) {
+  if (maybeAlias.type === 'identifier' && !RESERVED_AFTER_TABLE.has(maybeAlias.value.toUpperCase()) && !startsUnsupportedSyntax(state)) {
     consume(state)
     return maybeAlias.value
   }
@@ -704,9 +704,29 @@ function parseAs(state) {
   } else {
     // Implicit alias SELECT UPPER(name) name_upper
     const maybeAlias = current(state)
-    if (maybeAlias.type === 'identifier' && !RESERVED_AFTER_COLUMN.has(maybeAlias.value.toUpperCase())) {
+    if (maybeAlias.type === 'identifier' && !RESERVED_AFTER_COLUMN.has(maybeAlias.value.toUpperCase()) && !startsUnsupportedSyntax(state)) {
       consume(state)
       return maybeAlias.value
     }
   }
+}
+
+const JOIN_START = new Set(['JOIN', 'INNER', 'LEFT', 'RIGHT', 'FULL', 'CROSS'])
+
+/**
+ * Whether the current identifier starts unsupported syntax (QUALIFY a > 1,
+ * FETCH FIRST, a REGEXP 'x') rather than being an implicit alias. An alias is
+ * followed by a keyword or the end of its list; the syntax is followed by its
+ * operand. NATURAL counts as syntax only before a join keyword.
+ *
+ * @param {ParserState} state
+ * @returns {boolean}
+ */
+function startsUnsupportedSyntax(state) {
+  const word = current(state).value.toUpperCase()
+  if (!UNSUPPORTED_SYNTAX.has(word)) return false
+  const next = peekToken(state, 1)
+  if (word === 'NATURAL') return next.type === 'keyword' && JOIN_START.has(next.value)
+  return next.type !== 'keyword' && next.type !== 'eof' && next.type !== 'semicolon' &&
+    next.type !== 'comma' && !(next.type === 'paren' && next.value === ')')
 }
