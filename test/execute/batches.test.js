@@ -107,7 +107,7 @@ describe('batch operators', () => {
   })
 
   it('deduplicates across batches with zero-copy selections', async () => {
-    const first = valueBatch(['a', 'b', 'a'])
+    const first = valueBatch(['a', 'a', 'b', 'a'])
     const second = valueBatch(['b', 'c'])
 
     const distinct = []
@@ -117,8 +117,8 @@ describe('batch operators', () => {
     expect(distinct[0].columns[0]).toBe(first.columns[0])
     expect(distinct[0].selection).toEqual({
       type: 'indices',
-      indices: new Uint32Array([0, 1]),
-      length: 3,
+      indices: new Uint32Array([0, 2]),
+      length: 4,
     })
     expect(distinct[1].columns[0]).toBe(second.columns[0])
     expect(distinct[1].selection).toEqual({

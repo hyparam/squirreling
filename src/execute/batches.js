@@ -144,6 +144,9 @@ export async function* distinctBatches(batches, signal) {
     const indices = new Uint32Array(rowCount)
     /** @type {SqlPrimitive[]} */
     const row = new Array(vectors.length)
+    const singleColumn = vectors.length === 1
+    /** @type {string | undefined} */
+    let previousString
     let selectedCount = 0
 
     for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) {
@@ -151,10 +154,20 @@ export async function* distinctBatches(batches, signal) {
         await yieldToEventLoop()
         signal.throwIfAborted()
       }
-      for (let columnIndex = 0; columnIndex < vectors.length; columnIndex++) {
-        row[columnIndex] = valueAt(vectors[columnIndex], rowIndex)
+      let key
+      if (singleColumn) {
+        const value = valueAt(vectors[0], rowIndex)
+        if (typeof value === 'string') {
+          if (value === previousString) continue
+          previousString = value
+        }
+        key = keyify(value)
+      } else {
+        for (let columnIndex = 0; columnIndex < vectors.length; columnIndex++) {
+          row[columnIndex] = valueAt(vectors[columnIndex], rowIndex)
+        }
+        key = keyify(...row)
       }
-      const key = keyify(...row)
       if (seen.has(key)) continue
       seen.add(key)
       indices[selectedCount++] = rowIndex
