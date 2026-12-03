@@ -1,5 +1,8 @@
 # Squirreling Changelog
 
+## [0.17.12]
+ - Faster single-column `DISTINCT` on string columns with repeated values
+
 ## [0.17.11]
  - Add `SIMILAR TO` and `NOT SIMILAR TO` comparisons
  - Add `REGEXP` and `RLIKE` operators
