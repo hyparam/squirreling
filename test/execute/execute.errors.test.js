@@ -181,11 +181,18 @@ describe('executeSql error handling', () => {
       }))).rejects.toThrow('INTERVAL can only be used with date arithmetic (+ or -')
     })
 
-    it('should throw error for invalid INTERVAL unit', () => {
+    it('rejects unknown INTERVAL units', () => {
       expect(() => executeSql({
         tables: { users },
         query: 'SELECT CURRENT_DATE + INTERVAL 1 FORTNIGHT FROM users',
-      })).toThrow('Invalid interval unit FORTNIGHT at position 33. Valid values: DAY, MONTH, YEAR, HOUR, MINUTE, SECOND')
+      })).toThrow('Invalid interval unit FORTNIGHT at position 33. Valid values: DAY, MONTH, YEAR, HOUR, MINUTE, SECOND, WEEK, QUARTER')
+    })
+
+    it('rejects quoted INTERVAL units', () => {
+      expect(() => executeSql({
+        tables: { users },
+        query: 'SELECT CURRENT_DATE + INTERVAL 1 "DAY" FROM users',
+      })).toThrow('Invalid interval unit DAY at position 33. Valid values: DAY, MONTH, YEAR, HOUR, MINUTE, SECOND, WEEK, QUARTER')
     })
   })
 

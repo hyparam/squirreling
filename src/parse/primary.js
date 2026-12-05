@@ -173,11 +173,12 @@ function parsePrimaryBase(state) {
     if (funcNameUpper === 'EXTRACT' && next.type === 'paren' && next.value === '(') {
       consume(state) // EXTRACT
       consume(state) // '('
+      // Like Postgres, the field may be a bare word, a quoted identifier or a string.
       const fieldTok = consume(state)
       const fieldUpper = fieldTok.value.toUpperCase()
       if (!isExtractField(fieldUpper)) {
         throw new SyntaxError({
-          expected: 'extract field (YEAR, MONTH, DAY, HOUR, MINUTE, SECOND, DOW, EPOCH)',
+          expected: 'extract field (YEAR, MONTH, DAY, HOUR, MINUTE, SECOND, WEEK, QUARTER, ISOYEAR, DOW, EPOCH)',
           after: 'EXTRACT(',
           ...fieldTok,
         })
@@ -405,13 +406,14 @@ function parseInterval(state) {
 
   // Get unit keyword
   const unitTok = consume(state)
-  if (unitTok.type !== 'keyword' || !isIntervalUnit(unitTok.value)) {
+  const unit = wordOf(unitTok)
+  if (!unit || !isIntervalUnit(unit)) {
     throw new InvalidLiteralError({
       expected: 'interval unit',
-      validValues: 'DAY, MONTH, YEAR, HOUR, MINUTE, SECOND',
+      validValues: 'DAY, MONTH, YEAR, HOUR, MINUTE, SECOND, WEEK, QUARTER',
       ...unitTok,
     })
   }
 
-  return { type: 'interval', value, unit: unitTok.value, positionStart, positionEnd: state.lastPos }
+  return { type: 'interval', value, unit, positionStart, positionEnd: state.lastPos }
 }

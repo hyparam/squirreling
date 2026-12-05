@@ -2,7 +2,7 @@ import { executeStatement } from '../execute/execute.js'
 import { isPlainObject, keyify, sqlEquals } from '../execute/utils.js'
 import { yieldToEventLoop } from '../execute/yield.js'
 import { ArgValueError, ExecutionError } from '../validation/executionErrors.js'
-import { isAggregateFunc, isMathFunc, isRegexpFunc, isSpatialFunc, isStringFunc } from '../validation/functions.js'
+import { dateUnitError, isAggregateFunc, isMathFunc, isRegexpFunc, isSpatialFunc, isStringFunc } from '../validation/functions.js'
 import { UnknownFunctionError } from '../validation/parseErrors.js'
 import { ColumnNotFoundError } from '../validation/tables.js'
 import { derivedAlias } from './alias.js'
@@ -483,6 +483,9 @@ export async function evaluateExpr({ node, row, rowIndex, rows, context }) {
       }
       return best
     }
+
+    const unitError = dateUnitError(funcName, args[0])
+    if (unitError) throw new ExecutionError({ message: unitError, ...node.args[0] })
 
     if (funcName === 'DATE_TRUNC') {
       return dateTrunc(args[0], args[1])

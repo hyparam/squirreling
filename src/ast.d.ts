@@ -167,7 +167,7 @@ export interface SubqueryNode extends AstBase {
   subquery: Statement
 }
 
-export type IntervalUnit = 'DAY' | 'MONTH' | 'YEAR' | 'HOUR' | 'MINUTE' | 'SECOND'
+export type IntervalUnit = 'WEEK' | 'QUARTER' | 'DAY' | 'MONTH' | 'YEAR' | 'HOUR' | 'MINUTE' | 'SECOND'
 
 export interface IntervalNode extends AstBase {
   type: 'interval'

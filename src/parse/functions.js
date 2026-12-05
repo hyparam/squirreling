@@ -1,4 +1,4 @@
-import { isAggregateFunc, isKnownFunction, isWindowFunc, niladicFuncs, validateFunctionArgs } from '../validation/functions.js'
+import { dateUnitError, isAggregateFunc, isKnownFunction, isWindowFunc, niladicFuncs, validateFunctionArgs } from '../validation/functions.js'
 import { ParseError, UnknownFunctionError, UnsupportedSyntaxError } from '../validation/parseErrors.js'
 import { parseConcat, parseExpression } from './expression.js'
 import { consume, current, expect, match } from './state.js'
@@ -121,6 +121,12 @@ export function parseFunctionCall(state, positionStart) {
 
   // Validate argument count at parse time
   validateFunctionArgs(funcNameUpper, args.length, positionStart, state.lastPos, state.functions)
+
+  const unit = args[0]
+  if (unit?.type === 'literal') {
+    const message = dateUnitError(funcNameUpper, unit.value)
+    if (message) throw new ParseError({ message, ...unit })
+  }
 
   // Check for FILTER clause (only valid for aggregate functions)
   /** @type {ExprNode | undefined} */

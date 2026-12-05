@@ -70,7 +70,7 @@ export function isSpatialFunc(name) {
  * @returns {name is IntervalUnit}
  */
 export function isIntervalUnit(name) {
-  return ['DAY', 'MONTH', 'YEAR', 'HOUR', 'MINUTE', 'SECOND'].includes(name)
+  return ['DAY', 'MONTH', 'YEAR', 'HOUR', 'MINUTE', 'SECOND', 'WEEK', 'QUARTER'].includes(name)
 }
 
 /**
@@ -78,7 +78,32 @@ export function isIntervalUnit(name) {
  * @returns {boolean}
  */
 export function isExtractField(name) {
-  return ['YEAR', 'MONTH', 'DAY', 'HOUR', 'MINUTE', 'SECOND', 'DOW', 'EPOCH'].includes(name)
+  return isIntervalUnit(name) || ['DOW', 'EPOCH', 'ISOYEAR'].includes(name)
+}
+
+/**
+ * @param {string} funcName
+ * @param {unknown} value
+ * @returns {string | undefined}
+ */
+export function dateUnitError(funcName, value) {
+  if (value == null) return
+  /** @type {(name: string) => boolean} */
+  let isValid
+  if (funcName === 'EXTRACT' || funcName === 'DATE_PART') {
+    isValid = isExtractField
+  } else if (funcName === 'DATE_TRUNC') {
+    // Dates have millisecond precision, so finer truncation is the identity.
+    isValid = name => isIntervalUnit(name) || name === 'MILLISECOND' || name === 'MICROSECOND'
+  } else if (funcName === 'DATE_DIFF' || funcName === 'DATEDIFF') {
+    isValid = isIntervalUnit
+  } else {
+    return
+  }
+  if (typeof value !== 'string') {
+    return `Date unit for ${funcName} must be a string, got ${Array.isArray(value) ? 'array' : typeof value}`
+  }
+  if (!isValid(value.toUpperCase())) return `Unsupported date unit '${value}' for ${funcName}`
 }
 
 /**

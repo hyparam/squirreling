@@ -525,6 +525,17 @@ describe('date/time functions', () => {
       })).toThrow('DATE_DIFF(unit, start, end) function requires 3 arguments, got 2')
     })
 
+    it('should count unit boundaries crossed for every unit', async () => {
+      const data = [{ a: '2021-01-03T23:59:59Z', b: '2021-01-04T00:00:00Z' }]
+      const result = await collect(executeSql({
+        tables: { data },
+        query: `SELECT DATE_DIFF('second', a, b) AS s, DATE_DIFF('minute', a, b) AS mi,
+          DATE_DIFF('hour', a, b) AS h, DATE_DIFF('day', a, b) AS d, DATE_DIFF('week', a, b) AS w,
+          DATE_DIFF('day', b, a) AS neg FROM data`,
+      }))
+      expect(result).toEqual([{ s: 1, mi: 1, h: 1, d: 1, w: 1, neg: -1 }])
+    })
+
     it('DATEDIFF should be an alias for DATE_DIFF', async () => {
       const result = await collect(executeSql({
         tables: { events },
@@ -573,4 +584,60 @@ describe('date/time functions', () => {
       expect(result[0].ts).toBe(null)
     })
   })
+})
+
+it('uses UTC calendar boundaries for weeks and quarters', async () => {
+  const tables = { t: [{ ts: new Date('2021-01-01T23:15:00Z') }] }
+  const query = `SELECT DATE_TRUNC('week', ts) AS monday, DATE_TRUNC('quarter', ts) AS qstart,
+    EXTRACT(week FROM ts) AS w, EXTRACT(isoyear FROM ts) AS y, DATE_PART('quarter', ts) AS q,
+    DATE_DIFF('week', '2021-01-03', '2021-01-04') AS weeks,
+    DATEDIFF('quarter', ts, '2020-12-31') AS quarters,
+    '2020-12-30' + INTERVAL 1 WEEK AS later, '2021-01-01' - INTERVAL 1 QUARTER AS earlier FROM t`
+  expect(await collect(executeSql({ tables, query }))).toEqual([{
+    monday: new Date('2020-12-28'), qstart: new Date('2021-01-01'), w: 53, y: 2020, q: 1,
+    weeks: 1, quarters: -1, later: '2021-01-06', earlier: '2020-10-01',
+  }])
+})
+
+for (const func of ['DATE_TRUNC', 'DATE_PART', 'DATE_DIFF', 'DATEDIFF']) {
+  it(`rejects unsupported units in ${func}`, async () => {
+    const tables = { t: [{ unit: 'bogus' }] }
+    const dates = func.endsWith('DIFF') ? '\'2026-01-01\', \'2026-01-02\'' : '\'2026-01-01\''
+    const message = `Unsupported date unit 'bogus' for ${func}`
+    expect(() => executeSql({ tables, query: `SELECT ${func}('bogus', ${dates}) FROM t WHERE FALSE` })).toThrow(message)
+    await expect(collect(executeSql({ tables, query: `SELECT ${func}(unit, ${dates}) FROM t` }))).rejects.toThrow(message)
+    const query = `SELECT ${func}(unit, ${dates}) FROM t`
+    await expect(collect(executeSql({ tables: { t: [{ unit: ['week'] }] }, query }))).rejects.toThrow(`Date unit for ${func} must be a string, got array`)
+  })
+}
+
+it('reads timestamps without a zone as UTC', async () => {
+  const tables = { t: [{ a: '2021-01-03T23:59:59', b: '2021-01-04 00:00:00' }] }
+  const query = `SELECT DATE_DIFF('week', a, b) AS w, DATE_DIFF('day', a, b) AS d,
+    EXTRACT(hour FROM a) AS h, CAST(b AS TIMESTAMP) AS ts FROM t`
+  expect(await collect(executeSql({ tables, query }))).toEqual([
+    { w: 1, d: 1, h: 23, ts: new Date('2021-01-04T00:00:00Z') },
+  ])
+})
+
+it('treats sub-second DATE_TRUNC units as the identity', async () => {
+  const tables = { t: [{ ts: new Date('2021-01-01T23:15:01.234Z') }] }
+  const query = 'SELECT DATE_TRUNC(\'millisecond\', ts) AS ms, DATE_TRUNC(\'microsecond\', ts) AS us FROM t'
+  expect(await collect(executeSql({ tables, query }))).toEqual([
+    { ms: new Date('2021-01-01T23:15:01.234Z'), us: new Date('2021-01-01T23:15:01.234Z') },
+  ])
+})
+
+it('returns null when DATE_TRUNC falls below the Date range', async () => {
+  const tables = { t: [{ d: new Date(-8640000000000000) }] }
+  const query = 'SELECT DATE_TRUNC(\'week\', d) AS monday FROM t'
+  expect(await collect(executeSql({ tables, query }))).toEqual([{ monday: null }])
+})
+
+it('extracts ISO weeks at both limits of the Date range', async () => {
+  const tables = { t: [{ d: new Date(-8640000000000000) }, { d: new Date(8640000000000000) }] }
+  const query = 'SELECT EXTRACT(week FROM d) AS week, EXTRACT(isoyear FROM d) AS year FROM t'
+  expect(await collect(executeSql({ tables, query }))).toEqual([
+    { week: 16, year: -271821 }, { week: 37, year: 275760 },
+  ])
 })
