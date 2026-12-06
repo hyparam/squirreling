@@ -1,5 +1,9 @@
 # Squirreling Changelog
 
+## [0.17.13]
+ - Add `WEEK` and `QUARTER` date units
+ - Throw an error on unsupported date units
+
 ## [0.17.12]
  - Faster single-column `DISTINCT` on string columns with repeated values
 
