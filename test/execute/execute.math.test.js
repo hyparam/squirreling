@@ -141,6 +141,22 @@ describe('math functions', () => {
       ])
     })
 
+    it('should round halves away from zero', async () => {
+      const data = [2.5, -2.5, 0.5, -0.5, 1.5, -1.5].map(value => ({ value }))
+      const result = await collect(executeSql({
+        tables: { data },
+        query: 'SELECT ROUND(value) AS a, ROUND(value * 10, -1) AS b FROM data',
+      }))
+      expect(result).toEqual([
+        { a: 3, b: 30 },
+        { a: -3, b: -30 },
+        { a: 1, b: 10 },
+        { a: -1, b: -10 },
+        { a: 2, b: 20 },
+        { a: -2, b: -20 },
+      ])
+    })
+
     it('should round to specified decimal places', async () => {
       const data = [
         { id: 1, value: 3.14159 },
