@@ -269,7 +269,7 @@ export async function evaluateExpr({ node, row, rowIndex, rows, context }) {
       }
 
       if (funcName === 'SUM' || funcName === 'AVG' || funcName === 'MIN' || funcName === 'MAX') {
-        const rawValues = await evaluateAll(argNode, filteredRows, context)
+        const rawValues = distinctIf(node.distinct, await evaluateAll(argNode, filteredRows, context))
         let sum = 0
         let count = 0
         /** @type {SqlPrimitive} */
@@ -325,7 +325,7 @@ export async function evaluateExpr({ node, row, rowIndex, rows, context }) {
       }
 
       if (funcName === 'STDDEV_SAMP' || funcName === 'STDDEV_POP') {
-        const rawValues = await evaluateAll(argNode, filteredRows, context)
+        const rawValues = distinctIf(node.distinct, await evaluateAll(argNode, filteredRows, context))
         let sum = 0
         /** @type {number[]} */
         const values = []
@@ -366,7 +366,7 @@ export async function evaluateExpr({ node, row, rowIndex, rows, context }) {
             ...node,
           })
         }
-        const rawValues = await evaluateAll(valueNode, filteredRows, context)
+        const rawValues = distinctIf(node.distinct, await evaluateAll(valueNode, filteredRows, context))
         /** @type {number[]} */
         const values = []
         for (const raw of rawValues) {
@@ -784,4 +784,23 @@ export async function evaluateExpr({ node, row, rowIndex, rows, context }) {
   }
 
   throw new Error(`Unknown expression node type: ${node.type}. This is an internal error - the query may contain unsupported syntax.`)
+}
+
+/**
+ * Drops repeated values for an aggregate called with DISTINCT, keeping the
+ * first occurrence of each.
+ *
+ * @param {boolean | undefined} distinct
+ * @param {SqlPrimitive[]} values
+ * @returns {SqlPrimitive[]}
+ */
+function distinctIf(distinct, values) {
+  if (!distinct) return values
+  const seen = new Set()
+  return values.filter(v => {
+    const key = keyify(v)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
