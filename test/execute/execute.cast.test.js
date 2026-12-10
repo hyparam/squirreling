@@ -58,6 +58,23 @@ describe('CAST calls', () => {
     expect(result.map(r => r.b)).toEqual([30n, 885728114n, 42n, -3n, 100n, null, null, null])
   })
 
+  it('should keep full precision when casting integer strings to BIGINT', async () => {
+    const data = [
+      { v: '9007199254740993' },
+      { v: ' -9007199254740993 ' },
+      { v: '+9223372036854775807' },
+      { v: '1.5' },
+      { v: '1e3' },
+    ]
+    const result = await collect(executeSql({
+      tables: { data },
+      query: 'SELECT CAST(v AS BIGINT) as b FROM data',
+    }))
+    expect(result.map(r => r.b)).toEqual([
+      9007199254740993n, -9007199254740993n, 9223372036854775807n, 1n, 1000n,
+    ])
+  })
+
   it('should handle CAST Date to numeric types', async () => {
     const data = [
       { ts: new Date('2024-01-01T00:00:00Z') },

@@ -30,6 +30,8 @@ export function applyCast(node, value, rowIndex) {
   }
   if (toType === 'BIGINT') {
     if (typeof value === 'bigint') return value
+    // Integer strings convert directly, Number would lose precision above 2^53
+    if (typeof value === 'string' && /^\s*[+-]?\d+\s*$/.test(value)) return BigInt(value)
     const number = castNumber(value)
     return isFinite(number) ? BigInt(Math.trunc(number)) : null
   }
