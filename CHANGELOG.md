@@ -1,5 +1,9 @@
 # Squirreling Changelog
 
+## [0.17.14]
+ - Fix `DISTINCT` in aggregates, such as `SUM(DISTINCT x)`
+ - Fix `ROUND` of negative halves, and casts of blank strings and large integer strings
+
 ## [0.17.13]
  - Add `WEEK` and `QUARTER` date units
  - Throw an error on unsupported date units
