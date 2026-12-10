@@ -40,6 +40,44 @@ describe('executeSql', () => {
       expect(result).toEqual([{ unique_cities: 2 }])
     })
 
+    it('should apply DISTINCT to SUM and AVG', async () => {
+      const data = [7, -7, 0, 3, -3, 7, null, 7].map((v, i) => ({ g: i % 2, v }))
+      await expect(collect(executeSql({ tables: { data },
+        query: 'SELECT SUM(DISTINCT v) AS s, AVG(DISTINCT v) AS a, SUM(v) AS t FROM data',
+      }))).resolves.toEqual([{ s: 0, a: 0, t: 14 }])
+      await expect(collect(executeSql({ tables: { data },
+        query: 'SELECT g, SUM(DISTINCT v) AS s, AVG(DISTINCT v) AS a FROM data GROUP BY g ORDER BY g',
+      }))).resolves.toEqual([{ g: 0, s: 4, a: 4 / 3 }, { g: 1, s: 3, a: 1 }])
+    })
+
+    it('should apply DISTINCT to buffered aggregates', async () => {
+      const data = [7, -7, 0, 3, -3, 7, null, 7].map(v => ({ v }))
+      await expect(collect(executeSql({ tables: { data },
+        query: 'SELECT SUM(DISTINCT v) AS s, MEDIAN(DISTINCT v) AS m, STDDEV_POP(DISTINCT v) AS sd FROM data',
+      }))).resolves.toEqual([{ s: 0, m: 0, sd: Math.sqrt(116 / 5) }])
+    })
+
+    it('should apply DISTINCT to SUM and AVG in the scanColumn fast path', async () => {
+      /** @type {AsyncDataSource} */
+      const data = {
+        columns: ['v'],
+        scan() { throw new Error('row scan should not be called') },
+        scanColumn() {
+          return {
+            appliedWhere: false,
+            appliedLimitOffset: true,
+            async *chunks() {
+              yield [7, -7, 0]
+              yield [3, -3, 7, null, 7]
+            },
+          }
+        },
+      }
+      await expect(collect(executeSql({ tables: { data },
+        query: 'SELECT SUM(DISTINCT v) AS s, AVG(DISTINCT v) AS a, COUNT(DISTINCT v) AS c FROM data',
+      }))).resolves.toEqual([{ s: 0, a: 0, c: 5 }])
+    })
+
     it('should calculate SUM', async () => {
       const result = await collect(executeSql({ tables: { users }, query: 'SELECT SUM(age) FROM users' }))
       expect(result).toEqual([{ sum_age: 148 }])

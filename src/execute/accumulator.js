@@ -31,7 +31,7 @@ export function newAccumulator(funcName, distinct) {
     sum: 0,
     min: null,
     max: null,
-    seen: funcName === 'COUNT' && distinct ? new Set() : null,
+    seen: distinct && (funcName === 'COUNT' || funcName === 'SUM' || funcName === 'AVG') ? new Set() : null,
   }
 }
 
@@ -76,6 +76,11 @@ export function updateAccumulator(funcName, acc, value, key) {
   }
   default: { // SUM, AVG
     if (value == null) break
+    if (acc.seen) {
+      const k = keyify(value)
+      if (acc.seen.has(k)) break
+      acc.seen.add(k)
+    }
     const num = Number(value)
     if (Number.isFinite(num)) {
       acc.sum += num
