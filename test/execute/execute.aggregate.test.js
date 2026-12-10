@@ -87,6 +87,21 @@ describe('executeSql', () => {
         .resolves.toEqual([{ median_v: 7, median_distinct_v: 4 }])
     })
 
+    it('should preserve both sums when generated aggregate names collide', async () => {
+      const tables = { data: [{ v: 2, distinct_v: 5 }, { v: 2, distinct_v: 7 }] }
+      const query = 'SELECT SUM(DISTINCT v), SUM(distinct_v) FROM data'
+      await expect(collect(executeSql({ tables, query })))
+        .resolves.toEqual([{ sum_distinct_v: 2, sum_distinct_v_2: 12 }])
+    })
+
+    it('should reserve later aliases when naming aggregates inside a subquery', async () => {
+      const tables = { data: [{ v: 2, distinct_v: 5 }] }
+      const query = `SELECT sum_distinct_v_3 FROM (
+        SELECT SUM(DISTINCT v), SUM(distinct_v), COUNT(*) AS sum_distinct_v_2 FROM data
+      ) AS sums`
+      await expect(collect(executeSql({ tables, query }))).resolves.toEqual([{ sum_distinct_v_3: 5 }])
+    })
+
     it('should keep large bigints distinct in DISTINCT numeric aggregates', async () => {
       const data = [2n ** 53n, 2n ** 53n + 1n].map(v => ({ v }))
       await expect(collect(executeSql({ tables: { data }, query: 'SELECT SUM(DISTINCT v) AS s FROM data' })))
