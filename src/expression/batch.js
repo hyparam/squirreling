@@ -429,8 +429,10 @@ async function evaluateCase(caseExpression, clauses, elseResult, context) {
     await visitRows(remaining.length, context.signal, function classifyCondition(subsetIndex) {
       const rowIndex = remaining[subsetIndex]
       const condition = valueAt(conditionVector, subsetIndex)
+      const caseValue = caseVector && valueAt(caseVector, rowIndex)
+      // NULL equals nothing, so a NULL operand never matches a WHEN
       const matches = caseVector
-        ? sqlEquals(valueAt(caseVector, rowIndex), condition)
+        ? caseValue != null && condition != null && sqlEquals(caseValue, condition)
         : Boolean(condition)
       if (matches) matched[matchedCount++] = rowIndex
       else unmatched[unmatchedCount++] = rowIndex
