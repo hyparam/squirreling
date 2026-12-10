@@ -25,16 +25,16 @@ export function applyCast(node, value, rowIndex) {
     throw new ExecutionError({ message: `Cannot CAST object to ${toType}`, rowIndex, ...node })
   }
   if (toType === 'INTEGER' || toType === 'INT') {
-    const number = Number(value)
+    const number = castNumber(value)
     return isNaN(number) ? null : Math.trunc(number)
   }
   if (toType === 'BIGINT') {
     if (typeof value === 'bigint') return value
-    const number = Number(value)
+    const number = castNumber(value)
     return isFinite(number) ? BigInt(Math.trunc(number)) : null
   }
   if (toType === 'FLOAT' || toType === 'REAL' || toType === 'DOUBLE') {
-    const number = Number(value)
+    const number = castNumber(value)
     return isNaN(number) ? null : number
   }
   if (toType === 'BOOLEAN' || toType === 'BOOL') return Boolean(value)
@@ -50,6 +50,17 @@ export function applyCast(node, value, rowIndex) {
     date = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
   }
   return date
+}
+
+/**
+ * Number() reads a blank string as 0, but a blank string is not a number.
+ *
+ * @param {SqlPrimitive} value
+ * @returns {number}
+ */
+function castNumber(value) {
+  if (typeof value === 'string' && value.trim() === '') return NaN
+  return Number(value)
 }
 
 /**

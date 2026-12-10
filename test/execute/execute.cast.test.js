@@ -177,6 +177,19 @@ describe('CAST calls', () => {
     ])
   })
 
+  it('should cast blank strings to null, not zero', async () => {
+    const data = [{ v: '' }, { v: '  ' }, { v: ' 5 ' }]
+    const result = await collect(executeSql({
+      tables: { data },
+      query: 'SELECT CAST(v AS INTEGER) as i, TRY_CAST(v AS BIGINT) as b, TRY_CAST(v AS DOUBLE) as d FROM data',
+    }))
+    expect(result).toEqual([
+      { i: null, b: null, d: null },
+      { i: null, b: null, d: null },
+      { i: 5, b: 5n, d: 5 },
+    ])
+  })
+
   it('should handle TRY_CAST object to STRING as JSON', async () => {
     const data = [{ info: { name: 'Alice' } }]
     const result = await collect(executeSql({
