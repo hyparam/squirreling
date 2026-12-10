@@ -56,7 +56,9 @@ export function evaluateMathFunc({ funcName, args }) {
   if (funcName === 'ROUND') {
     const decimals = args[1] ?? 0
     const multiplier = 10 ** Number(decimals)
-    return Math.round(Number(val) * multiplier) / multiplier
+    const scaled = Number(val) * multiplier
+    // Halves round away from zero, as in other SQL engines. Math.round rounds them up.
+    return Math.sign(scaled) * Math.round(Math.abs(scaled)) / multiplier
   }
 
   if (funcName === 'FLOOR') {
