@@ -584,7 +584,37 @@ function parseSelectList(state) {
     if (!match(state, 'comma')) break
   }
 
+  if (cols.length > 1) assignAggregateAliases(cols)
   return cols
+}
+
+/**
+ * Assign unique output names to unaliased aggregates within one SELECT list.
+ *
+ * @param {SelectColumn[]} columns
+ * @returns {void}
+ */
+function assignAggregateAliases(columns) {
+  const reserved = new Set()
+  const used = new Set()
+  const aggregates = []
+  for (const col of columns) {
+    if (col.type === 'star') continue
+    const name = col.alias ?? derivedAlias(col.expr)
+    reserved.add(name)
+    if (col.alias === undefined && findAggregate(col.expr)) aggregates.push({ col, name })
+    else used.add(name)
+  }
+  for (const { col, name } of aggregates) {
+    if (!used.has(name)) {
+      used.add(name)
+      continue
+    }
+    let suffix = 2
+    while (reserved.has(name + '_' + suffix)) suffix++
+    col.alias = name + '_' + suffix
+    reserved.add(col.alias)
+  }
 }
 
 /**

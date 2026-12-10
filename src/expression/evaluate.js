@@ -260,7 +260,7 @@ export async function evaluateExpr({ node, row, rowIndex, rows, context }) {
       }
 
       if (funcName === 'COUNTIF') {
-        const values = await evaluateAll(argNode, filteredRows, context)
+        const values = distinctIf(node.distinct, await evaluateAll(argNode, filteredRows, context))
         let count = 0
         for (const v of values) {
           if (v) count++
@@ -269,7 +269,9 @@ export async function evaluateExpr({ node, row, rowIndex, rows, context }) {
       }
 
       if (funcName === 'SUM' || funcName === 'AVG' || funcName === 'MIN' || funcName === 'MAX') {
-        const rawValues = distinctIf(node.distinct, await evaluateAll(argNode, filteredRows, context))
+        // DISTINCT cannot change MIN or MAX
+        const distinct = node.distinct && (funcName === 'SUM' || funcName === 'AVG')
+        const rawValues = distinctIf(distinct, await evaluateAll(argNode, filteredRows, context))
         let sum = 0
         let count = 0
         /** @type {SqlPrimitive} */

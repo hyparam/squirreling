@@ -29,7 +29,8 @@ export function derivedAlias(expr) {
     if (expr.args.length === 1 && expr.args[0].type === 'star') {
       return expr.funcName.toLowerCase() + '_all'
     }
-    return expr.funcName.toLowerCase() + '_' + expr.args.map(derivedAlias).join('_')
+    const prefix = expr.funcName.toLowerCase() + (expr.distinct ? '_distinct_' : '_')
+    return prefix + expr.args.map(derivedAlias).join('_')
   }
   if (expr.type === 'window') {
     return expr.funcName.toLowerCase()

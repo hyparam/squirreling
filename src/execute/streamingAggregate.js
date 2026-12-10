@@ -50,9 +50,9 @@ const STREAMABLE_FUNCS = new Set(['COUNT', 'COUNTIF', 'SUM', 'AVG', 'MIN', 'MAX'
  * accumulate, which expression nodes are group key references (substituted
  * from the group's key values), and whether any expression still needs a
  * representative row from the group. When needsRow is false, no input rows
- * are retained, so memory is bounded by the number of groups — plus, for
- * COUNT(DISTINCT ...), each group's set of distinct values — even for
- * high-cardinality GROUP BY.
+ * are retained, so memory is bounded by the number of groups, even for
+ * high-cardinality GROUP BY. COUNT, COUNTIF, SUM and AVG with DISTINCT also
+ * keep each group's set of distinct values.
  *
  * @typedef {{
  *   specs: StreamingAggSpec[],
