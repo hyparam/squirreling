@@ -20,6 +20,9 @@ import { keyify } from './utils.js'
  * }} Accumulator
  */
 
+// Aggregates whose result depends on DISTINCT (MIN and MAX do not)
+const DISTINCT_FUNCS = new Set(['COUNT', 'COUNTIF', 'SUM', 'AVG'])
+
 /**
  * @param {string} funcName
  * @param {boolean} [distinct]
@@ -31,7 +34,7 @@ export function newAccumulator(funcName, distinct) {
     sum: 0,
     min: null,
     max: null,
-    seen: distinct && (funcName === 'COUNT' || funcName === 'SUM' || funcName === 'AVG') ? new Set() : null,
+    seen: distinct && DISTINCT_FUNCS.has(funcName) ? new Set() : null,
   }
 }
 
@@ -53,7 +56,9 @@ export function updateAccumulator(funcName, acc, value, key) {
     else acc.count++
     break
   case 'COUNTIF':
-    if (value) acc.count++
+    if (!value) break
+    if (acc.seen) acc.seen.add(keyify(value))
+    else acc.count++
     break
   case 'MIN':
     if (value != null && (acc.min === null || value < acc.min)) acc.min = value
@@ -100,7 +105,7 @@ export function updateAccumulator(funcName, acc, value, key) {
 export function finalizeAccumulator(funcName, acc) {
   switch (funcName) {
   case 'COUNT': return acc.seen ? acc.seen.size : acc.count
-  case 'COUNTIF': return acc.count
+  case 'COUNTIF': return acc.seen ? acc.seen.size : acc.count
   case 'SUM': return acc.count === 0 ? null : acc.sum
   case 'AVG': return acc.count === 0 ? null : acc.sum / acc.count
   case 'MIN': return acc.min
