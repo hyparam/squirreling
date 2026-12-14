@@ -70,12 +70,13 @@ export function tableFunctionColumnNames(from) {
  * @param {SelectStatement} options.select
  * @param {IdentifierNode[]} [options.parentColumns] - columns needed by the parent query
  * @param {Set<string>} [options.scopeColumns] - bare column names available in the current scope
+ * @param {Map<string, string | undefined>} [options.joinOwners] - unique source alias per bare name
  * @param {Map<string, string[]>} [options.cteColumns]
  * @param {Record<string, AsyncDataSource>} [options.tables]
  * @param {string[]} [options.outerScope]
  * @returns {Map<string, string[] | undefined>}
  */
-export function extractColumns({ select, parentColumns, scopeColumns, cteColumns, tables, outerScope }) {
+export function extractColumns({ select, parentColumns, scopeColumns, joinOwners, cteColumns, tables, outerScope }) {
   /** @type {Map<string, string[] | undefined>} */
   const result = new Map()
 
@@ -93,9 +94,9 @@ export function extractColumns({ select, parentColumns, scopeColumns, cteColumns
     outerAliases: new Set([...aliases, ...outerScope ?? []]),
   }
 
-  // If any unqualified SELECT * exists, all tables need all columns
+  // DISTINCT compares every column in * even when the parent reads only a subset.
   if (select.columns.some(col => col.type === 'star' && !col.table)) {
-    if (!parentColumns) {
+    if (!parentColumns || select.distinct) {
       /** @type {Map<string, string[] | undefined>} */
       const result = new Map()
       for (const alias of aliases) {
@@ -211,10 +212,13 @@ export function extractColumns({ select, parentColumns, scopeColumns, cteColumns
         }
       }
     } else if (aliases.length > 1) {
-      // Unqualified in a JOIN: can't disambiguate, request all columns from all tables
-      for (const alias of aliases) {
-        perTable.set(alias, undefined)
+      const owner = joinOwners?.get(name)
+      if (owner === undefined) {
+        // Unknown or ambiguous: keep the executor's full row for resolution.
+        for (const alias of aliases) perTable.set(alias, undefined)
+        break
       }
+      perTable.get(owner)?.add(name)
     } else {
       // Unqualified, single table: add to that table
       for (const [, set] of perTable) {
@@ -560,13 +564,25 @@ function lookupTableColumns(table, cteColumns, tables) {
  * @param {SelectStatement} options.select
  * @param {Map<string, string[]>} [options.cteColumns]
  * @param {Record<string, AsyncDataSource>} [options.tables]
+ * @param {Map<string, string | undefined>} [options.joinOwners] - filled alongside the scope when planning a join
  * @returns {Set<string>}
  */
-export function collectScopeColumns({ select, cteColumns, tables }) {
+export function collectScopeColumns({ select, cteColumns, tables, joinOwners }) {
   const result = new Set()
+  const sources = joinOwners && new Set()
+  let complete = true
   for (const col of inferSelectSourceColumns({ select, cteColumns, tables })) {
     const dot = col.indexOf('.')
-    result.add(dot >= 0 ? col.slice(dot + 1) : col)
+    const name = dot >= 0 ? col.slice(dot + 1) : col
+    if (joinOwners) {
+      const alias = col.slice(0, dot)
+      if (name.includes('.')) complete = false
+      sources.add(alias)
+      joinOwners.set(name, result.has(name) ? undefined : alias)
+    }
+    result.add(name)
   }
+  // Dotted names, missing schemas and repeated aliases make ownership uncertain.
+  if (joinOwners && (!complete || sources.size !== select.joins.length + 1)) joinOwners.clear()
   return result
 }
