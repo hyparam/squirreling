@@ -318,6 +318,37 @@ describe('batch expressions', () => {
     })
   })
 
+  it('reuses a literal ILIKE regex across batches only within its evaluator', () => {
+    const node = expression('text ILIKE \'%a.b_%\'')
+    const first = compileBatchExpression(node, schema)
+    const second = compileBatchExpression(node, schema)
+    if (!first || !second) throw new Error('expected expressions to compile')
+    const batch = loadedBatch([1, 2, 3], ['xA.B\n', 'axb!', null])
+    const context = { batch, selection: batch.selection }
+    const regex = vi.spyOn(globalThis, 'RegExp')
+    try {
+      const a = first.evaluate(context)
+      const b = first.evaluate(context)
+      const c = second.evaluate(context)
+      const calls = regex.mock.calls.length
+      expect(calls).toEqual(2)
+      const expected = { type: 'values', values: [true, false, null], length: 3 }
+      expect([a, b, c]).toEqual([expected, expected, expected])
+    } finally {
+      regex.mockRestore()
+    }
+  })
+
+  it('keeps dynamic LIKE patterns row-specific and matches JSON text for literals', () => {
+    const dynamic = compile('text LIKE n')
+    const literal = compile('text LIKE \'%key%\'')
+    if (!literal || !dynamic) throw new Error('expected expressions to compile')
+    const batch = loadedBatch(['%key%', 'a%', null], [{ key: 1 }, 'abc', 'key'])
+    const context = { batch, selection: batch.selection }
+    expect(dynamic.evaluate(context)).toEqual({ type: 'values', values: [true, true, null], length: 3 })
+    expect(literal.evaluate(context)).toEqual({ type: 'values', values: [true, false, true], length: 3 })
+  })
+
   it('compiles REGEXP_LIKE with literal and dynamic patterns', () => {
     const literal = compile('REGEXP_LIKE(text, \'^[a-z]+$\')')
     const dynamic = compile('REGEXP_LIKE(text, n)')

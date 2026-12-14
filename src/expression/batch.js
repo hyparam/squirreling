@@ -1,9 +1,9 @@
 import { composeSelections, isPromiseLike, readBatchColumn, resolveColumnResults, selectVector, selectedRowCount, valueAt } from '../backend/batch.js'
-import { isPlainObject, sqlEquals } from '../execute/utils.js'
+import { isPlainObject, sqlEquals, stringify } from '../execute/utils.js'
 import { yieldToEventLoop } from '../execute/yield.js'
 import { isStringFunc } from '../validation/functions.js'
 import { ColumnNotFoundError } from '../validation/tables.js'
-import { applyBinaryNode, applyBinaryOp, isComparisonOp, isJsonOp, stringLiteral, typeLiteral } from './binary.js'
+import { applyBinaryNode, applyBinaryOp, compileLike, isComparisonOp, isJsonOp, matchLike, stringLiteral, typeLiteral } from './binary.js'
 import { evaluateRegexpLike } from './regexp.js'
 import { applyCast, applyUnaryOp, evaluateJsonExtract } from './scalar.js'
 import { evaluateStringFunc } from './strings.js'
@@ -71,13 +71,13 @@ function compileEvaluator(node, columns) {
         },
       }
     }
+    const apply = binaryApplier(node)
     return {
       async evaluate(context) {
         const [leftVector, rightVector] = await Promise.all([
           left.evaluate(context),
           right.evaluate(context),
         ])
-        const apply = binaryApplier(node)
         return evaluateValues(context, function binaryValue(rowIndex) {
           return apply(node, valueAt(leftVector, rowIndex), valueAt(rightVector, rowIndex))
         })
@@ -690,13 +690,23 @@ function readsIdentifier(node) {
 }
 
 /**
- * Picks the binary applier once per node: only a comparison with a string
- * literal operand needs literal typing.
+ * Pick the binary applier once per compiled expression. Literal LIKE patterns
+ * are prepared on first use and shared across batches of this evaluator.
  *
  * @param {ExprNode & { type: 'binary' }} node
  * @returns {(node: ExprNode & { type: 'binary' }, left: SqlPrimitive, right: SqlPrimitive) => SqlPrimitive}
  */
 function binaryApplier(node) {
+  if ((node.op === 'LIKE' || node.op === 'ILIKE') && node.right.type === 'literal' && typeof node.right.value === 'string') {
+    const pattern = node.right.value
+    /** @type {string | RegExp | undefined} */
+    let matcher
+    return function applyLike(binary, left) {
+      if (left == null) return null
+      matcher ??= compileLike(pattern, binary.op === 'ILIKE')
+      return matchLike(typeof left === 'object' ? stringify(left) : String(left), pattern, matcher)
+    }
+  }
   if (isComparisonOp(node.op) && (stringLiteral(node.left) || stringLiteral(node.right))) {
     return applyBinaryNode
   }

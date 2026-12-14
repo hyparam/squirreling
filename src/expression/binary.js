@@ -227,26 +227,24 @@ export function applyBinaryOp(op, a, b) {
     const str = typeof a === 'object' ? stringify(a) : String(a)
     const pattern = String(b)
     if (op === 'SIMILAR TO') return matchSimilar(str, pattern)
-    return matchLike(str, pattern, op === 'ILIKE')
+    return matchLike(str, pattern, compileLike(pattern, op === 'ILIKE'))
   }
 
   return null
 }
 
 /**
- * Match a LIKE pattern. Leading and trailing `%` drop the anchor on that side
+ * Compile a LIKE pattern. Leading and trailing `%` drop the anchor on that side
  * instead of becoming `.*`: an anchored `^.*x.*$` backtracks from every start
  * position, which is quadratic on long strings, while an unanchored search
  * uses the engine's substring scan. Case-sensitive patterns with no inner
- * wildcard skip regex entirely. V8 caches compiled regexes by source and
- * flags, so building one per call is cheap.
+ * wildcard skip regex entirely.
  *
- * @param {string} str
  * @param {string} pattern
  * @param {boolean} ignoreCase
- * @returns {boolean}
+ * @returns {string | RegExp} Literal substring or wildcard matcher.
  */
-function matchLike(str, pattern, ignoreCase) {
+export function compileLike(pattern, ignoreCase) {
   let start = 0
   let end = pattern.length
   while (start < end && pattern[start] === '%') start++
@@ -254,18 +252,27 @@ function matchLike(str, pattern, ignoreCase) {
   const anchorStart = start === 0
   const anchorEnd = end === pattern.length
   const body = pattern.slice(start, end)
-  if (!anchorStart && !anchorEnd && !body) return true
-  if (!ignoreCase && !/[%_]/.test(body)) {
-    if (anchorStart && anchorEnd) return str === body
-    if (anchorStart) return str.startsWith(body)
-    if (anchorEnd) return str.endsWith(body)
-    return str.includes(body)
-  }
+  if (!ignoreCase && !/[%_]/.test(body)) return body
+  if (pattern.length && !body) return ''
   const source = body
     .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     .replace(/%+/g, '.*')
     .replace(/_/g, '.')
-  return new RegExp(`${anchorStart ? '^' : ''}${source}${anchorEnd ? '$' : ''}`, ignoreCase ? 'is' : 's').test(str)
+  return new RegExp(`${anchorStart ? '^' : ''}${source}${anchorEnd ? '$' : ''}`, ignoreCase ? 'is' : 's')
+}
+
+/**
+ * @param {string} str
+ * @param {string} pattern
+ * @param {string | RegExp} matcher
+ * @returns {boolean}
+ */
+export function matchLike(str, pattern, matcher) {
+  if (typeof matcher !== 'string') return matcher.test(str)
+  if (pattern.startsWith('%')) {
+    return pattern.endsWith('%') ? str.includes(matcher) : str.endsWith(matcher)
+  }
+  return pattern.endsWith('%') ? str.startsWith(matcher) : str === matcher
 }
 
 /**
