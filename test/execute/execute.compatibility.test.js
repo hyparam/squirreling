@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { asyncRow, collect, executePlan, executeSql, parseSql, planSql } from '../../src/index.js'
 import { valueAt } from '../../src/backend/batch.js'
-import { compileBatchExpression } from '../../src/expression/batch.js'
+import { compileEvaluator } from '../../src/expression/batch.js'
 import { evaluateExpr } from '../../src/expression/evaluate.js'
 
 /** @import { AsyncBatch, ExprNode, SqlPrimitive } from '../../src/types.js' */
@@ -31,7 +31,7 @@ async function checkPaths(sql, values, expected) {
   expect(scalar).toEqual(expected)
   // CASE forces selection-aware evaluation rather than the eager value kernel.
   for (const source of [sql, sql.replaceAll('value', '(CASE WHEN value IS NULL THEN NULL ELSE value END)')]) {
-    const compiled = compileBatchExpression(expression(source), ['value'])
+    const compiled = compileEvaluator(expression(source), ['value'])
     if (!compiled) throw new Error('expected compiled expression')
     /** @type {AsyncBatch} */
     const batch = {

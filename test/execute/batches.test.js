@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readBatchColumn, selectedRowCount } from '../../src/backend/batch.js'
 import { distinctBatches, filterBatches, limitBatches } from '../../src/execute/batches.js'
-import { compileBatchExpression } from '../../src/expression/batch.js'
+import { compileEvaluator } from '../../src/expression/batch.js'
 import { parseSql } from '../../src/parse/parse.js'
 
 /**
@@ -25,7 +25,7 @@ describe('batch operators', () => {
         { read },
       ],
     }
-    const expression = compileBatchExpression(parseExpression('keep'), schema)
+    const expression = compileEvaluator(parseExpression('keep'), schema)
     if (!expression) throw new Error('expected expression to compile')
 
     const filtered = []

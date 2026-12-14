@@ -1,6 +1,6 @@
 import { selectedRowCount, valueAt } from '../backend/batch.js'
 import { derivedAlias } from '../expression/alias.js'
-import { compileBatchExpression } from '../expression/batch.js'
+import { compileEvaluator } from '../expression/batch.js'
 import { evaluateExpr } from '../expression/evaluate.js'
 import { collectColumnsFromExpr } from '../plan/columns.js'
 import { isAggregateFunc } from '../validation/functions.js'
@@ -464,7 +464,7 @@ function compileBatchAggregateInputs(groupBy, specs, columns, context) {
   const keys = []
   for (const expression of groupBy) {
     if (referencesRowScope(expression, columns, context)) return undefined
-    const key = compileBatchExpression(expression, columns)
+    const key = compileEvaluator(expression, columns)
     if (!key) return undefined
     keys.push(key)
   }
@@ -478,12 +478,12 @@ function compileBatchAggregateInputs(groupBy, specs, columns, context) {
     if (spec.node.filter && referencesRowScope(spec.node.filter, columns, context)) return undefined
     if (!spec.star && spec.node.args.some(argument => referencesRowScope(argument, columns, context))) return undefined
     const filter = spec.node.filter
-      ? compileBatchExpression(spec.node.filter, columns)
+      ? compileEvaluator(spec.node.filter, columns)
       : undefined
     const argument = spec.star
       ? undefined
-      : compileBatchExpression(spec.node.args[0], columns)
-    const comparison = spec.node.args[1] && compileBatchExpression(spec.node.args[1], columns)
+      : compileEvaluator(spec.node.args[0], columns)
+    const comparison = spec.node.args[1] && compileEvaluator(spec.node.args[1], columns)
     if (spec.node.filter && !filter || !spec.star && !argument || spec.node.args[1] && !comparison) return undefined
     filters.push(filter)
     args.push(argument)

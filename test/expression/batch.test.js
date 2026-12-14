@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { compileBatchExpression } from '../../src/expression/batch.js'
+import { compileEvaluator } from '../../src/expression/batch.js'
 import { parseSql } from '../../src/parse/parse.js'
 
 /**
@@ -319,9 +319,8 @@ describe('batch expressions', () => {
   })
 
   it('reuses a literal ILIKE regex across batches only within its evaluator', () => {
-    const node = expression('text ILIKE \'%a.b_%\'')
-    const first = compileBatchExpression(node, schema)
-    const second = compileBatchExpression(node, schema)
+    const first = compile('text ILIKE \'%a.b_%\'')
+    const second = compile('text ILIKE \'%a.b_%\'')
     if (!first || !second) throw new Error('expected expressions to compile')
     const batch = loadedBatch([1, 2, 3], ['xA.B\n', 'axb!', null])
     const context = { batch, selection: batch.selection }
@@ -394,8 +393,7 @@ describe('batch expressions', () => {
   })
 
   it('resolves struct fields before bare columns', () => {
-    const structSchema = ['obj', 'x']
-    const compiled = compileBatchExpression(expression('obj.x'), structSchema)
+    const compiled = compileEvaluator(expression('obj.x'), ['obj', 'x'])
     if (!compiled) throw new Error('expected expression to compile')
     /** @type {AsyncBatch} */
     const batch = {
@@ -446,17 +444,17 @@ describe('batch expressions', () => {
   })
 
   it('declines unsupported expressions and missing identifiers', () => {
-    expect(compileBatchExpression(expression('CASE WHEN n > 0 THEN ABS(n) END'), schema)).toBeUndefined()
-    expect(compileBatchExpression(expression('missing + 1'), schema)).toBeUndefined()
+    expect(compile('CASE WHEN n > 0 THEN ABS(n) END')).toBeUndefined()
+    expect(compile('missing + 1')).toBeUndefined()
   })
 })
 
 /**
  * @param {string} sql
- * @returns {ReturnType<typeof compileBatchExpression>}
+ * @returns {ReturnType<typeof compileEvaluator>}
  */
 function compile(sql) {
-  return compileBatchExpression(expression(sql), schema)
+  return compileEvaluator(expression(sql), schema)
 }
 
 /**

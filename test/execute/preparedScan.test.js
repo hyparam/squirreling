@@ -428,6 +428,52 @@ describe('prepared scans', () => {
     expect(payload).not.toHaveBeenCalled()
   })
 
+  it('skips null and false rows before reading a deferred WHERE conjunct', async () => {
+    /** @type {ReadColumn} */
+    function readPayload({ selection }) {
+      expect(selection).toEqual({ type: 'indices', indices: new Uint32Array([2]), length: 4 })
+      return { type: 'values', values: ['match'], length: 1 }
+    }
+    const payload = vi.fn(readPayload)
+    const source = preparedSource(function prepareScan(request) {
+      return {
+        schema,
+        residual: { filter: request.filter },
+        properties: {},
+        async *batches() {
+          yield {
+            selection: { type: 'indices', indices: new Uint32Array([0, 2, 3]), length: 4 },
+            columns: [
+              { type: 'values', values: [false, true, true, null], length: 4 },
+              { read: payload },
+            ],
+          }
+        },
+      }
+    })
+    const result = executeSql({
+      tables: { data: source },
+      query: 'SELECT keep FROM data WHERE keep AND payload ILIKE \'%match%\' AND keep',
+    })
+    expect(await collect(result)).toEqual([{ keep: true }])
+    expect(payload).toHaveBeenCalledTimes(1)
+  })
+
+  it('distinguishes null from false under NOT, IS NULL and in projections', async () => {
+    const data = preparedValuesSource(schema, { keep: [null, null], payload: ['yes', 'no'] })
+    const predicate = '(keep AND payload = \'yes\')'
+    const tables = { data }
+    expect(await collect(executeSql({
+      tables, query: `SELECT ${predicate} AS result FROM data`,
+    }))).toEqual([{ result: null }, { result: false }])
+    expect(await collect(executeSql({
+      tables, query: `SELECT payload FROM data WHERE NOT ${predicate}`,
+    }))).toEqual([{ payload: 'no' }])
+    expect(await collect(executeSql({
+      tables, query: `SELECT payload FROM data WHERE ${predicate} IS NULL`,
+    }))).toEqual([{ payload: 'yes' }])
+  })
+
   it('counts prepared zero-column batches without a legacy scan', async () => {
     /** @type {RelationSchema} */
     const emptySchema = { fields: [] }
