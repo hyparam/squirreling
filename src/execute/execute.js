@@ -2,7 +2,7 @@ import { selectedRowCount } from '../backend/batch.js'
 import { batchesToRows, rowsToBatches } from '../backend/batchAdapters.js'
 import { dataSourceColumns, memorySource } from '../backend/dataSource.js'
 import { derivedAlias } from '../expression/alias.js'
-import { compileBatchExpression } from '../expression/batch.js'
+import { compileEvaluator } from '../expression/batch.js'
 import { evaluateExpr } from '../expression/evaluate.js'
 import { parseSql } from '../parse/parse.js'
 import { planSql, planStatement } from '../plan/plan.js'
@@ -402,7 +402,7 @@ export function executeScan(plan, context, existingColumnResult) {
       ? false
       : columnResult.appliedLimitOffset
     const residualFilter = hints.where && !columnResult.appliedWhere
-      ? compileBatchExpression(hints.where, columns)
+      ? compileEvaluator(hints.where, columns, true)
       : undefined
 
     /** @returns {AsyncIterable<AsyncBatch>} */
@@ -546,7 +546,7 @@ function executePreparedScan({ plan, prepared, context, table }) {
   }
   const columns = schema.fields.map(function fieldName(field) { return field.name })
   const residualFilter = residual.filter
-    ? compileUnscopedBatchExpression(residual.filter, columns, context)
+    ? compileUnscopedBatchFilter(residual.filter, columns, context)
     : undefined
   const canUseBatches = !residual.filter || residualFilter !== undefined
 
@@ -835,7 +835,7 @@ async function* limitRows(rows, limit = Infinity, offset = 0, signal) {
 }
 
 /**
- * Compiles a batch expression only when qualified identifiers do not depend
+ * Compiles a batch filter only when qualified identifiers do not depend
  * on current or outer row scope.
  *
  * @param {ExprNode} expression
@@ -843,10 +843,10 @@ async function* limitRows(rows, limit = Infinity, offset = 0, signal) {
  * @param {ExecuteContext} context
  * @returns {CompiledBatchExpression | undefined}
  */
-function compileUnscopedBatchExpression(expression, columns, context) {
+function compileUnscopedBatchFilter(expression, columns, context) {
   return referencesRowScope(expression, columns, context)
     ? undefined
-    : compileBatchExpression(expression, columns)
+    : compileEvaluator(expression, columns, true)
 }
 
 /**
@@ -859,7 +859,7 @@ function compileUnscopedBatchExpression(expression, columns, context) {
 function executeFilter(plan, context) {
   const child = executePlan({ plan: plan.child, context })
   const expression = child.batches
-    ? compileUnscopedBatchExpression(plan.condition, child.columns, context)
+    ? compileUnscopedBatchFilter(plan.condition, child.columns, context)
     : undefined
   if (expression && child.batches) {
     const readChildBatches = child.batches
@@ -1193,12 +1193,12 @@ function batchProjection(planColumns, outputColumns, childColumns, context) {
         projections.push({ type: 'column', columnIndex: index })
         continue
       }
-      const expression = compileBatchExpression(column.expr, childColumns)
+      const expression = compileEvaluator(column.expr, childColumns)
       if (!expression) return undefined
       projections.push({ type: 'expression', expression })
       continue
     }
-    const expression = compileBatchExpression(column.expr, childColumns)
+    const expression = compileEvaluator(column.expr, childColumns)
     if (!expression) return undefined
     projections.push({ type: 'expression', expression })
   }

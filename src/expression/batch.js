@@ -16,31 +16,17 @@ import { evaluateStringFunc } from './strings.js'
 const YIELD_INTERVAL = 4000
 
 /**
- * Compiles a supported scalar expression into one column-level evaluation.
- * Dependencies resolve at most once per batch selection; the synchronous
- * kernel then evaluates every selected row without per-cell promises.
- *
- * Unsupported expressions return `undefined` so an operator can retain its
- * existing row evaluator without changing semantics.
- *
- * @param {ExprNode} expression
- * @param {readonly string[]} columns
- * @returns {CompiledBatchExpression | undefined}
- */
-export function compileBatchExpression(expression, columns) {
-  return compileEvaluator(expression, columns)
-}
-
-/**
- * Compiles an expression as one vector kernel when every dependency may be
- * read eagerly. Lazy control flow falls back to selection-aware evaluators
- * that only read columns for rows whose branch is reached.
+ * Compile a vector kernel when every dependency may be read eagerly.
+ * Lazy branches read only the rows that reach them. Unsupported expressions
+ * return undefined so the caller can fall back to row evaluation.
  *
  * @param {ExprNode} node
  * @param {readonly string[]} columns
+ * @param {boolean} [filterOnly] Only true rows survive a filter, so the
+ * top-level AND chain can reject nulls early.
  * @returns {CompiledBatchExpression | undefined}
  */
-function compileEvaluator(node, columns) {
+export function compileEvaluator(node, columns, filterOnly = false) {
   const kernel = compileKernelEvaluator(node, columns)
   if (kernel) return kernel
 
@@ -60,11 +46,12 @@ function compileEvaluator(node, columns) {
 
   if (node.type === 'binary') {
     if (node.left.type === 'interval' || node.right.type === 'interval') return undefined
-    const left = compileEvaluator(node.left, columns)
-    const right = compileEvaluator(node.right, columns)
+    const filterAnd = filterOnly && node.op === 'AND'
+    const left = compileEvaluator(node.left, columns, filterAnd)
+    const right = compileEvaluator(node.right, columns, filterAnd)
     if (!left || !right) return undefined
     if (node.op === 'AND' || node.op === 'OR') {
-      const operator = node.op
+      const operator = filterAnd ? 'FILTER_AND' : node.op
       return {
         evaluate(context) {
           return evaluateLogical(operator, left, right, context)
@@ -378,15 +365,17 @@ function compileCaseEvaluator(node, columns) {
 /**
  * Evaluates the right side only for rows whose left side does not determine
  * the logical result. The resulting subset is also passed to deferred source
- * and computed columns, preserving row evaluator short-circuit behavior.
+ * and computed columns. In a filter, NULL AND anything cannot pass, so
+ * skip the right side even when it would distinguish false from null.
  *
- * @param {'AND' | 'OR'} operator
+ * @param {'AND' | 'OR' | 'FILTER_AND'} operator
  * @param {CompiledBatchExpression} left
  * @param {CompiledBatchExpression} right
  * @param {ColumnReadRequest} context
  * @returns {Promise<ColumnVector>}
  */
 async function evaluateLogical(operator, left, right, context) {
+  const isOr = operator === 'OR'
   const leftVector = await left.evaluate(context)
   const length = selectedRowCount(context.selection)
   /** @type {SqlPrimitive[]} */
@@ -395,11 +384,9 @@ async function evaluateLogical(operator, left, right, context) {
   let neededCount = 0
   await visitRows(length, context.signal, function classifyLeft(rowIndex) {
     const value = valueAt(leftVector, rowIndex)
-    const decided = operator === 'AND'
-      ? value != null && !value
-      : value != null && Boolean(value)
+    const decided = value == null ? operator === 'FILTER_AND' : Boolean(value) === isOr
     if (decided) {
-      values[rowIndex] = operator === 'AND' ? false : true
+      values[rowIndex] = isOr
     } else {
       needed[neededCount++] = rowIndex
     }
@@ -411,7 +398,7 @@ async function evaluateLogical(operator, left, right, context) {
   await visitRows(neededCount, context.signal, function combineRight(subsetIndex) {
     const rowIndex = neededIndices[subsetIndex]
     values[rowIndex] = applyBinaryOp(
-      operator,
+      isOr ? 'OR' : 'AND',
       valueAt(leftVector, rowIndex),
       valueAt(rightVector, subsetIndex)
     )

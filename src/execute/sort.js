@@ -1,5 +1,5 @@
 import { derivedAlias } from '../expression/alias.js'
-import { compileBatchExpression } from '../expression/batch.js'
+import { compileEvaluator } from '../expression/batch.js'
 import { evaluateExpr } from '../expression/evaluate.js'
 import { batchResult } from './batchResults.js'
 import { executePlan } from './execute.js'
@@ -230,7 +230,7 @@ function compileSortKeys(orderBy, columns, context) {
   const keys = []
   for (const term of orderBy) {
     if (referencesRowScope(term.expr, columns, context)) return undefined
-    const key = compileBatchExpression(term.expr, columns)
+    const key = compileEvaluator(term.expr, columns)
     if (!key) return undefined
     keys.push(key)
   }
