@@ -666,9 +666,10 @@ export function parseFromFunction(state) {
       columnAliases.push(colTok.value)
       if (!match(state, 'comma')) break
     }
-    const maxCols = tableFunctionColumnCount(funcName)
+    const defaultColumns = tableFunctionDefaultColumns(funcName)
+    const maxCols = defaultColumns.length
     if (columnAliases.length > maxCols) {
-      const colLabels = tableFunctionDefaultColumns(funcName).join(', ')
+      const colLabels = defaultColumns.join(', ')
       throw new ParseError({
         message: maxCols === 1
           ? `${funcName} produces a single column; only one column alias is allowed`
@@ -699,15 +700,6 @@ export function parseFromFunction(state) {
 export function tableFunctionDefaultColumns(funcName) {
   if (funcName === 'JSON_EACH') return ['key', 'value']
   return [funcName.toLowerCase()]
-}
-
-/**
- * Maximum number of output columns a table-valued function can produce.
- * @param {string} funcName
- * @returns {number}
- */
-export function tableFunctionColumnCount(funcName) {
-  return tableFunctionDefaultColumns(funcName).length
 }
 
 /**
