@@ -1,5 +1,8 @@
 # Squirreling Changelog
 
+## [0.17.15]
+ - Faster `LIKE` and `ILIKE` filters, and fewer cell reads in `WHERE` clauses with `NULL` conditions
+
 ## [0.17.14]
  - Fix `DISTINCT` in aggregates, such as `SUM(DISTINCT x)`
  - Fix `ROUND` of negative halves, and casts of blank strings and large integer strings
