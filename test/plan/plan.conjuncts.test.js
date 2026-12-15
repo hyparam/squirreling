@@ -50,12 +50,46 @@ describe('independent join conjunct pushdown', () => {
     expect(await collect(executeSql({ query, tables }))).toEqual([{ id: 1 }])
   })
 
+  it('reads only the join keys and the unique columns used by a report', async () => {
+    const tables = {
+      messages: memorySource({ data: [{ id: 1, day: 7, body: 'unused' }, { id: 2, day: 8, body: 'unused' }] }),
+      people: memorySource({ data: [{ id: 1, email: 'a', extra: 1 }] }),
+    }
+    const query = 'SELECT m.id, email FROM messages m LEFT JOIN people p ON m.id = p.id WHERE day = 7'
+    const plan = planSql({ query, tables })
+    if (plan.type !== 'Project' || plan.child.type !== 'HashJoin') throw new Error('expected join')
+    const { left, right } = plan.child
+    if (left.type !== 'Scan' || right.type !== 'Scan') throw new Error('expected scans')
+    expect(left.hints.columns).toEqual(['id', 'day'])
+    expect(right.hints.columns).toEqual(['email', 'id'])
+    expect(await collect(executeSql({ query, tables }))).toEqual([{ id: 1, email: 'a' }])
+  })
+
+  it('keeps full scans when a join schema is missing', () => {
+    const query = 'SELECT name FROM (SELECT 1 AS name) a JOIN unknown_table b ON a.name = b.id'
+    const plan = planSql({ query })
+    if (plan.type !== 'Project' || plan.child.type !== 'HashJoin' || plan.child.right.type !== 'Scan') throw new Error('expected join')
+    expect(plan.child.right.hints.columns).toBeUndefined()
+  })
+
+  it('keeps a USING key out of unrelated scans in a join chain', async () => {
+    const tables = {
+      a: memorySource({ data: [{ id: 1, day: 7 }] }),
+      b: memorySource({ data: [{ id: 1, email: 'a' }] }),
+      c: memorySource({ data: [{ email: 'a' }] }),
+    }
+    const query = 'SELECT day FROM a JOIN b USING (id) JOIN c ON b.email = c.email'
+    expect(await collect(executeSql({ query, tables }))).toEqual([{ day: 7 }])
+  })
+
   it('keeps an ambiguous conjunct without blocking resolved predicates', () => {
     const query = 'SELECT r.id FROM items r JOIN items c ON r.id = c.id WHERE flag = true AND c.id > 1'
     const plan = planSql({ query, tables })
     if (plan.type !== 'Project' || plan.child.type !== 'Filter' || plan.child.child.type !== 'HashJoin') throw new Error('expected filtered join')
     const join = plan.child.child
     if (join.left.type !== 'Scan' || join.right.type !== 'Scan') throw new Error('expected scans')
+    expect(join.left.hints.columns).toBeUndefined()
+    expect(join.right.hints.columns).toBeUndefined()
     expect(join.left.hints.where).toBeUndefined()
     const parsed = parseSql({ query })
     if (parsed.type !== 'select' || parsed.where?.type !== 'binary') throw new Error('expected conjuncts')

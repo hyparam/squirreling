@@ -141,6 +141,17 @@ describe('JOIN queries', () => {
     expect(result[0].total_spent).toBe(1050)
   })
 
+  it('should deduplicate full rows in a joined SELECT DISTINCT * subquery', async () => {
+    const result = await collect(executeSql({
+      tables: {
+        a: [{ x: 1, y: 1 }, { x: 1, y: 2 }, { x: 1, y: 2 }],
+        b: [{ id: 1 }],
+      },
+      query: 'SELECT x FROM (SELECT DISTINCT * FROM a) t JOIN b ON TRUE',
+    }))
+    expect(result).toEqual([{ x: 1 }, { x: 1 }])
+  })
+
   it('should handle unqualified column names in SELECT after JOIN', async () => {
     const result = await collect(executeSql({
       tables: { users, orders },

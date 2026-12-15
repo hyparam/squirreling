@@ -271,7 +271,11 @@ function planSelect({ select, aliasSelect, ctePlans, cteColumns, tables, parentC
   // Bare column names in scope, so the validator can recognize struct-field
   // dot access on a column (e.g. `item.name` where `item` is an unnested
   // struct column) rather than rejecting `item` as an unknown table.
-  const scopeColumns = collectScopeColumns({ select, cteColumns, tables })
+  // In a chain, USING requests its keys from every scan, including unrelated
+  // inputs. Keep the full-row fallback for bare names in those plans.
+  const chainedUsing = select.joins.length > 1 && select.joins.some(join => join.using)
+  const joinOwners = select.joins.length && !chainedUsing ? new Map() : undefined
+  const scopeColumns = collectScopeColumns({ select, cteColumns, tables, joinOwners })
   /** @type {Map<string, ExprNode>} */
   const aliases = new Map()
   // Aliases a later SELECT expression can read. A source column of the same
@@ -328,6 +332,7 @@ function planSelect({ select, aliasSelect, ctePlans, cteColumns, tables, parentC
     // Renamed outputs no longer match the original aliases used for extraction.
     parentColumns: aliasSelect ? undefined : parentColumns,
     scopeColumns,
+    joinOwners,
     cteColumns,
     tables,
     outerScope,
