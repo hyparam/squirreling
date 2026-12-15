@@ -1,5 +1,8 @@
 # Squirreling Changelog
 
+## [0.17.16]
+ - Faster joins with unqualified columns, by reading fewer columns from each table
+
 ## [0.17.15]
  - Faster `LIKE` and `ILIKE` filters, and fewer cell reads in `WHERE` clauses with `NULL` conditions
 
