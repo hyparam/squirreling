@@ -188,7 +188,7 @@ export async function* filterBatchesAhead(source, expression, signal) {
   } finally {
     if (pending.length) {
       stop.abort()
-      iterator.return?.().catch(() => {})
+      await iterator.return?.().catch(() => {})
     } else if (!done) {
       await iterator.return?.()
     }

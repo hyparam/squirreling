@@ -22,7 +22,8 @@ export async function* streamRowBatches(results, { batchRows = 1024 } = {}) {
   if (!Number.isSafeInteger(batchRows) || batchRows < 1) throw new RangeError('batchRows must be a positive integer')
   signal?.throwIfAborted()
   if (results.batches) {
-    for await (const batch of results.batches({ materialize: true })) {
+    // A consumer can stop between chunks while a speculative pull is blocked.
+    for await (const batch of results.batches()) {
       signal?.throwIfAborted()
       const count = selectedRowCount(batch.selection)
       if (!count) continue

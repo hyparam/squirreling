@@ -116,6 +116,36 @@ describe('batch operators', () => {
     expect(cancelled).toHaveBeenCalledTimes(1)
   })
 
+  it('awaits speculative cleanup and preserves the original failure', async () => {
+    const batch = valueBatch([1])
+    const closed = vi.fn()
+    /** @yields {AsyncBatch} */
+    async function* source() {
+      try {
+        while (true) yield batch
+      } finally {
+        await new Promise(resolve => setImmediate(resolve))
+        closed()
+        await Promise.reject(new Error('cleanup failed'))
+      }
+    }
+    /** @type {CompiledBatchExpression} */
+    const expression = {
+      evaluate({ onSlowRead }) {
+        onSlowRead?.()
+        return { type: 'constant', value: true, length: 1 }
+      },
+    }
+    const stopped = filterBatchesAhead(source, expression)
+    await stopped.next()
+    await stopped.return(undefined)
+    expect(closed).toHaveBeenCalledTimes(1)
+
+    const failed = filterBatchesAhead(source, expression)
+    await failed.next()
+    await expect(failed.throw(new Error('execution failed'))).rejects.toThrow('execution failed')
+  })
+
   it('passes no signal to synchronous predicates when the caller gave none', async () => {
     /** @type {(AbortSignal | undefined)[]} */
     const signals = []

@@ -1015,10 +1015,10 @@ describe('prepared scans', () => {
     expect(closed).toHaveBeenCalledTimes(2)
   })
 
-  it('automatically overlaps slow predicate reads and cancels stalled pulls on stream close', async () => {
+  it('keeps stream pulls serial after a slow predicate read', async () => {
     const controller = new AbortController()
-    const started = Promise.withResolvers()
-    const closed = Promise.withResolvers()
+    const pulled = vi.fn()
+    const closed = vi.fn()
     /** @type {AsyncDataSource} */
     const source = {
       schema,
@@ -1027,7 +1027,7 @@ describe('prepared scans', () => {
           schema,
           residual: { filter: request.filter },
           properties: {},
-          async *batches({ signal } = {}) {
+          async *batches() {
             try {
               for (const value of ['first', 'second']) {
                 yield {
@@ -1036,7 +1036,6 @@ describe('prepared scans', () => {
                     {
                       async read() {
                         if (value === 'first') await new Promise(resolve => setTimeout(resolve, 5))
-                        else await started.promise
                         return { type: 'constant', value: true, length: 1 }
                       },
                     },
@@ -1044,10 +1043,10 @@ describe('prepared scans', () => {
                   ],
                 }
               }
-              started.resolve(undefined)
-              await new Promise(resolve => signal?.addEventListener('abort', resolve, { once: true }))
+              pulled()
             } finally {
-              closed.resolve(undefined)
+              await new Promise(resolve => setImmediate(resolve))
+              closed()
             }
           },
         }
@@ -1062,7 +1061,8 @@ describe('prepared scans', () => {
     expect((await stream.next()).value).toEqual([{ payload: 'first' }])
     expect((await stream.next()).value).toEqual([{ payload: 'second' }])
     await stream.return(undefined)
-    await closed.promise
+    expect(pulled).not.toHaveBeenCalled()
+    expect(closed).toHaveBeenCalledTimes(1)
     expect(controller.signal.aborted).toBe(false)
   })
 
