@@ -154,6 +154,8 @@ export interface ScanRequest {
 }
 
 export interface ScanProperties {
+  /** Opt into read-ahead by honoring pullSignal independently of deferred cells. */
+  supportsPullSignal?: boolean
   exactRows?: number
   maxRows?: number
 }

@@ -114,6 +114,7 @@ function compileKernelEvaluator(node, columns) {
       })
       const vectors = resolveColumnResults(results)
       if (isPromiseLike(vectors)) {
+        context.onAsyncRead?.()
         return vectors.then(function evaluateResolved(resolved) {
           signal?.throwIfAborted()
           return evaluateKernel(kernel, resolved, selection, signal, rowOffset, rowOrdinals)

@@ -10,7 +10,7 @@ import { collectColumnsFromExpr, statementScope } from '../plan/columns.js'
 import { validateScan, validateTable } from '../validation/tables.js'
 import { executeHashAggregate, executeScalarAggregate } from './aggregates.js'
 import { batchResult } from './batchResults.js'
-import { distinctBatches, filterBatches, limitBatches, projectExpressionBatches } from './batches.js'
+import { distinctBatches, filterBatches, filterBatchesAhead, limitBatches, projectExpressionBatches } from './batches.js'
 import { executeHashJoin, executeNestedLoopJoin, executePositionalJoin } from './join.js'
 import { referencesRowScope } from './rowScope.js'
 import { normalizeScanColumnResult } from './scanColumn.js'
@@ -555,9 +555,14 @@ function executePreparedScan({ plan, prepared, context, table }) {
     const targetRows = residual.limit === undefined
       ? undefined
       : residual.limit + (residual.offset ?? 0)
-    let batches = residualFilter
-      ? filterBatches(pullSignal => prepared.batches({ signal, pullSignal }), residualFilter, signal, targetRows)
-      : prepared.batches({ signal })
+    /** @type {AsyncIterable<AsyncBatch>} */
+    let batches
+    if (residualFilter && properties.supportsPullSignal && targetRows === undefined) {
+      batches = filterBatchesAhead(pullSignal => prepared.batches({ signal, pullSignal }), residualFilter, signal)
+    } else {
+      batches = prepared.batches({ signal })
+      if (residualFilter) batches = filterBatches(batches, residualFilter, signal, targetRows)
+    }
     if (residual.limit !== undefined || residual.offset) {
       batches = limitBatches(batches, residual.limit, residual.offset, signal)
     }

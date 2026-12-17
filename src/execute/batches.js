@@ -5,7 +5,6 @@ import { yieldToEventLoop } from './yield.js'
 /**
  * @import { BatchProjection, CompiledBatchExpression } from '../internalTypes.js'
  * @import { AsyncBatch, BatchColumn, ColumnVector, ReadColumn, RowSelection, SqlPrimitive } from '../types.js'
- * @typedef {AsyncIterable<AsyncBatch> | ((pullSignal?: AbortSignal) => AsyncIterable<AsyncBatch>)} FilterSource
  */
 
 const FILTER_CONCURRENCY = 4
@@ -60,28 +59,25 @@ export async function* limitBatches(batches, limit = Infinity, offset = 0, signa
  * Evaluates a predicate in adaptive windows when a downstream limit can stop
  * early, then composes selections without reading or copying payload columns.
  *
- * @param {FilterSource} source
+ * @param {AsyncIterable<AsyncBatch>} batches
  * @param {CompiledBatchExpression} expression
  * @param {AbortSignal} [signal]
  * @param {number} [targetRows] - Matches needed by a downstream limit.
  * @yields {AsyncBatch}
  */
-export async function* filterBatches(source, expression, signal, targetRows) {
-  if (targetRows === undefined) {
-    yield* filterFullBatches(source, expression, signal)
-    return
-  }
-  const batches = typeof source === 'function' ? source(signal) : source
+export async function* filterBatches(batches, expression, signal, targetRows) {
   let rowOffset = 0
   let matchedRows = 0
-  let windowRows = Math.min(MAX_FILTER_WINDOW_ROWS, Math.max(INITIAL_FILTER_WINDOW_ROWS, targetRows))
+  let windowRows = targetRows === undefined
+    ? Infinity
+    : Math.min(MAX_FILTER_WINDOW_ROWS, Math.max(INITIAL_FILTER_WINDOW_ROWS, targetRows))
   for await (const batch of batches) {
     signal?.throwIfAborted()
     const rowCount = selectedRowCount(batch.selection)
     let start = 0
     while (start < rowCount) {
       const remainingRows = rowCount - start
-      const requestedRows = matchedRows < targetRows
+      const requestedRows = targetRows !== undefined && matchedRows < targetRows
         ? windowRows
         : remainingRows
       const end = Math.min(rowCount, start + requestedRows)
@@ -101,11 +97,12 @@ export async function* filterBatches(source, expression, signal, targetRows) {
         rowOffset: rowOffset + start,
       })
       const predicate = isPromiseLike(result) ? await result : result
+      signal?.throwIfAborted()
       const { selection, selectedCount } = predicateSelection(predicate, windowRowCount)
       start = end
       matchedRows += selectedCount
 
-      if (matchedRows < targetRows) {
+      if (targetRows !== undefined && matchedRows < targetRows) {
         if (selectedCount === 0) {
           windowRows = Math.min(MAX_FILTER_WINDOW_ROWS, windowRows * 2)
         } else {
@@ -131,20 +128,33 @@ export async function* filterBatches(source, expression, signal, targetRows) {
  * Keep synchronous predicates lazy. After the first asynchronous read, queue
  * up to four evaluations, consuming results and errors in input order.
  *
- * @param {FilterSource} source
+ * @param {(pullSignal: AbortSignal) => AsyncIterable<AsyncBatch>} source
  * @param {CompiledBatchExpression} expression
  * @param {AbortSignal} [signal]
  * @yields {AsyncBatch}
  */
-async function* filterFullBatches(source, expression, signal) {
+export async function* filterBatchesAhead(source, expression, signal) {
   // The source needs its cancellation signal before the first pull. Keep
   // the caller's signal for predicates until read-ahead actually starts.
   const stop = new AbortController()
   const pullSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
-  // An existing iterable cannot receive pullSignal to cancel a stalled next().
-  const canReadAhead = typeof source === 'function'
-  const batches = canReadAhead ? source(pullSignal) : source
+  const batches = source(pullSignal)
   let readSignal = signal
+  const filters = startFilters()
+  /** @type {ReturnType<typeof filters.next>[]} */
+  const pending = []
+
+  /** @returns {void} */
+  function onAsyncRead() {
+    if (pullSignal.aborted) return
+    readSignal = pullSignal
+    while (pending.length < FILTER_CONCURRENCY - 1) {
+      const task = filters.next()
+      // Observe speculative failures immediately, then rethrow at their turn.
+      task.then(item => item.done === true ? undefined : item.value.result).catch(() => {})
+      pending.push(task)
+    }
+  }
 
   /**
    * Pull batches serially but let predicate reads overlap. Wrapping the result
@@ -158,14 +168,12 @@ async function* filterFullBatches(source, expression, signal) {
       readSignal?.throwIfAborted()
       const rowCount = selectedRowCount(batch.selection)
       if (!rowCount) continue
-      const result = expression.evaluate({ batch, selection: batch.selection, signal: readSignal, rowOffset })
+      const result = expression.evaluate({ batch, selection: batch.selection, signal: readSignal, rowOffset, onAsyncRead })
       rowOffset += rowCount
       yield { batch, rowCount, result: isPromiseLike(result) ? Promise.resolve(result) : result }
     }
   }
 
-  const filters = startFilters()
-  const pending = []
   try {
     while (true) {
       signal?.throwIfAborted()
@@ -176,17 +184,6 @@ async function* filterFullBatches(source, expression, signal) {
         break
       }
       const { batch, rowCount, result } = next.value
-      // Only deferred columns can do I/O worth overlapping; an asynchronous
-      // predicate over materialized columns stays serial and lazy.
-      if (canReadAhead && isPromiseLike(result) && batch.columns.some(isDeferredColumn)) {
-        readSignal = pullSignal
-        while (pending.length < FILTER_CONCURRENCY - 1) {
-          const task = filters.next()
-          // Observe speculative failures immediately, then rethrow at their turn.
-          task.then(item => item.done === true ? undefined : item.value.result).catch(() => {})
-          pending.push(task)
-        }
-      }
       const predicate = isPromiseLike(result) ? await result : result
       signal?.throwIfAborted()
       const { selection, selectedCount } = predicateSelection(predicate, rowCount)
@@ -329,14 +326,6 @@ function projectedBatchColumn(batch, columnIndex) {
     return readBatchColumn({ batch, columnIndex, selection, signal })
   }
   return { read: readProjectedColumn }
-}
-
-/**
- * @param {BatchColumn} column
- * @returns {boolean}
- */
-function isDeferredColumn(column) {
-  return 'read' in column
 }
 
 /**

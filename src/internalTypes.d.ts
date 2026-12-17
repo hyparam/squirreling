@@ -1,7 +1,7 @@
 import type { ColumnReadRequest, ColumnResult, ColumnVector, SqlPrimitive } from './types.js'
 
 export interface CompiledBatchExpression {
-  evaluate(context: ColumnReadRequest): ColumnResult
+  evaluate(context: ColumnReadRequest & { onAsyncRead?: () => void }): ColumnResult
 }
 
 export type ValueKernel = (

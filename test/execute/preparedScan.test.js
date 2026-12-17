@@ -974,7 +974,7 @@ describe('prepared scans', () => {
         return {
           schema,
           residual: { filter: request.filter },
-          properties: {},
+          properties: { supportsPullSignal: true },
           async *batches({ signal } = {}) {
             yield {
               selection: { type: 'all', length: 1 },
@@ -1005,9 +1005,10 @@ describe('prepared scans', () => {
   })
 
   it.each([
-    { query: 'SELECT payload FROM data WHERE keep', readAhead: true },
-    { query: 'SELECT payload FROM (SELECT keep, payload FROM data LIMIT 10) t WHERE keep', readAhead: false },
-  ])('closes the scan when the consumer stops for $query', async ({ query, readAhead }) => {
+    { query: 'SELECT payload FROM data WHERE keep', supportsPullSignal: true, readAhead: true },
+    { query: 'SELECT payload FROM data WHERE keep', supportsPullSignal: false, readAhead: false },
+    { query: 'SELECT payload FROM (SELECT keep, payload FROM data LIMIT 10) t WHERE keep', supportsPullSignal: true, readAhead: false },
+  ])('closes the scan when the consumer stops for $query with read-ahead $readAhead', async ({ query, supportsPullSignal, readAhead }) => {
     const controller = new AbortController()
     const started = Promise.withResolvers()
     const closed = vi.fn()
@@ -1018,8 +1019,8 @@ describe('prepared scans', () => {
         return {
           schema,
           residual: { filter: request.filter },
-          properties: {},
-          async *batches({ pullSignal } = {}) {
+          properties: supportsPullSignal ? { supportsPullSignal } : {},
+          async *batches({ signal, pullSignal } = {}) {
             try {
               yield {
                 selection: { type: 'all', length: 1 },
@@ -1029,7 +1030,8 @@ describe('prepared scans', () => {
                 ],
               }
               started.resolve(undefined)
-              await new Promise(resolve => pullSignal?.addEventListener('abort', resolve, { once: true }))
+              const cancellation = supportsPullSignal ? pullSignal : signal
+              await new Promise(resolve => cancellation?.addEventListener('abort', resolve, { once: true }))
             } finally {
               closed()
             }
