@@ -23,7 +23,7 @@ import { yieldToEventLoop } from './yield.js'
 
 /**
  * @import { BatchProjection, CompiledBatchExpression } from '../internalTypes.js'
- * @import { AsyncBatch, AsyncCells, AsyncDataSource, AsyncRow, ColumnDemand, ColumnVector, DerivedColumn, ExecuteContext, ExecuteSqlOptions, ExprNode, IdentifierNode, NumericArray, PreparedScan, QueryResults, RelationSchema, ScanColumnResults, ScanRequest, ScanTopK, SelectColumn, SqlPrimitive, Statement } from '../types.js'
+ * @import { AsyncBatch, AsyncCells, AsyncDataSource, AsyncRow, ColumnDemand, ColumnVector, DerivedColumn, ExecuteContext, ExecuteSqlOptions, ExprNode, IdentifierNode, NumericArray, PreparedScan, QueryResults, ReadBatches, RelationSchema, ScanColumnResults, ScanRequest, ScanTopK, SelectColumn, SqlPrimitive, Statement } from '../types.js'
  * @import { CountNode, DistinctNode, FilterNode, LimitNode, ProjectNode, QueryPlan, ScanNode, SetOperationNode, TableFunctionNode } from '../plan/types.js'
  */
 
@@ -343,14 +343,14 @@ export function executeScan(plan, context, existingColumnResult) {
     // Preserve native batch execution above a deferred input. Legacy fallback
     // remains at the source boundary if a source declines its column path.
     if (table.prepareScan && table.schema || table.scanColumn && plan.hints.columns?.length === 1) {
-      deferred.batches = async function* deferredBatches() {
+      deferred.batches = async function* deferredBatches(options) {
         context.signal?.throwIfAborted()
         const result = executeScan(plan, { ...context, deferScans: false })
         if (result.batches) {
           // Prepared sources may return extra fields or a different order.
           // Align vectors with the metadata exposed before opening the scan.
           const indexes = columns.map(column => result.columns.indexOf(column))
-          for await (const batch of result.batches()) {
+          for await (const batch of result.batches(options)) {
             yield { ...batch, columns: indexes.map(index => batch.columns[index]) }
           }
         } else yield* rowsToBatches(result.rows(), columns, { signal })
@@ -550,15 +550,15 @@ function executePreparedScan({ plan, prepared, context, table }) {
     : undefined
   const canUseBatches = !residual.filter || residualFilter !== undefined
 
-  /** @returns {AsyncIterable<AsyncBatch>} */
-  function makeBatches() {
+  /** @type {ReadBatches} */
+  function makeBatches(options) {
     const targetRows = residual.limit === undefined
       ? undefined
       : residual.limit + (residual.offset ?? 0)
     /** @type {AsyncIterable<AsyncBatch>} */
     let batches
-    if (residualFilter && properties.supportsPullSignal && targetRows === undefined) {
-      batches = filterBatchesAhead(pullSignal => prepared.batches({ signal, pullSignal }), residualFilter, signal)
+    if (residualFilter && options?.materialize && targetRows === undefined) {
+      batches = filterBatchesAhead(signal => prepared.batches({ signal }), residualFilter, signal)
     } else {
       batches = prepared.batches({ signal })
       if (residualFilter) batches = filterBatches(batches, residualFilter, signal, targetRows)
@@ -866,14 +866,10 @@ function executeFilter(plan, context) {
     : undefined
   if (expression && child.batches) {
     const readChildBatches = child.batches
-    /** @returns {AsyncIterable<AsyncBatch>} */
-    function makeBatches() {
-      return filterBatches(readChildBatches(), expression, context.signal)
-    }
     return batchResult({
       columns: child.columns,
       maxRows: child.maxRows,
-      batches: makeBatches,
+      batches: options => filterBatches(readChildBatches(options), expression, context.signal),
       signal: context.signal,
     })
   }
@@ -909,15 +905,11 @@ function executeProject(plan, context) {
     : undefined
   if (projection && child.batches) {
     const readChildBatches = child.batches
-    /** @returns {AsyncIterable<AsyncBatch>} */
-    function makeBatches() {
-      return projectExpressionBatches(readChildBatches(), projection)
-    }
     return batchResult({
       columns,
       numRows: child.numRows,
       maxRows: child.maxRows,
-      batches: makeBatches,
+      batches: options => projectExpressionBatches(readChildBatches(options), projection),
       signal: context.signal,
     })
   }
@@ -1012,14 +1004,10 @@ function executeDistinct(plan, context) {
   const child = executePlan({ plan: plan.child, context })
   if (child.batches) {
     const readChildBatches = child.batches
-    /** @returns {AsyncIterable<AsyncBatch>} */
-    function makeBatches() {
-      return distinctBatches(readChildBatches(), context.signal)
-    }
     return batchResult({
       columns: child.columns,
       maxRows: child.maxRows,
-      batches: makeBatches,
+      batches: options => distinctBatches(readChildBatches(options), context.signal),
       signal: context.signal,
     })
   }

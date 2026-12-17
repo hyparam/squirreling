@@ -125,65 +125,60 @@ export async function* filterBatches(batches, expression, signal, targetRows) {
 }
 
 /**
- * Keep synchronous predicates lazy. After the first asynchronous read, queue
- * up to four evaluations, consuming results and errors in input order.
+ * Only materializing consumers can cancel the scan without invalidating
+ * deferred cells. Stay serial until a column read actually takes time.
  *
- * @param {(pullSignal: AbortSignal) => AsyncIterable<AsyncBatch>} source
+ * @param {(signal: AbortSignal) => AsyncIterable<AsyncBatch>} source
  * @param {CompiledBatchExpression} expression
  * @param {AbortSignal} [signal]
  * @yields {AsyncBatch}
  */
 export async function* filterBatchesAhead(source, expression, signal) {
-  // The source needs its cancellation signal before the first pull. Keep
-  // the caller's signal for predicates until read-ahead actually starts.
   const stop = new AbortController()
-  const pullSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
-  const batches = source(pullSignal)
-  let readSignal = signal
-  const filters = startFilters()
-  /** @type {ReturnType<typeof filters.next>[]} */
+  const scanSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
+  const iterator = source(scanSignal)[Symbol.asyncIterator]()
+  let rowOffset = 0
+  let done = false
+  let parallel = false
+  /** @type {Promise<ReturnType<typeof start>>[]} */
   const pending = []
 
-  /** @returns {void} */
-  function onAsyncRead() {
-    if (pullSignal.aborted) return
-    readSignal = pullSignal
-    while (pending.length < FILTER_CONCURRENCY - 1) {
-      const task = filters.next()
-      // Observe speculative failures immediately, then rethrow at their turn.
-      task.then(item => item.done === true ? undefined : item.value.result).catch(() => {})
-      pending.push(task)
-    }
-  }
-
   /**
-   * Pull batches serially but let predicate reads overlap. Wrapping the result
-   * keeps the generator from awaiting it before starting the next read.
-   *
-   * @yields {{ batch: AsyncBatch, rowCount: number, result: ColumnVector | Promise<ColumnVector> }}
+   * @param {IteratorResult<AsyncBatch>} next
+   * @returns {{ batch: AsyncBatch, rowCount: number, result: ColumnVector | Promise<ColumnVector> } | undefined}
    */
-  async function* startFilters() {
-    let rowOffset = 0
-    for await (const batch of batches) {
-      readSignal?.throwIfAborted()
-      const rowCount = selectedRowCount(batch.selection)
-      if (!rowCount) continue
-      const result = expression.evaluate({ batch, selection: batch.selection, signal: readSignal, rowOffset, onAsyncRead })
-      rowOffset += rowCount
-      yield { batch, rowCount, result: isPromiseLike(result) ? Promise.resolve(result) : result }
+  function start(next) {
+    scanSignal.throwIfAborted()
+    if (next.done) {
+      done = true
+      return
     }
+    const batch = next.value
+    const rowCount = selectedRowCount(batch.selection)
+    if (!rowCount) return
+    const result = expression.evaluate({
+      batch, selection: batch.selection, rowOffset,
+      signal: parallel ? scanSignal : signal,
+      onSlowRead: parallel ? undefined : () => { parallel = true },
+    })
+    rowOffset += rowCount
+    return { batch, rowCount, result }
   }
 
   try {
-    while (true) {
+    while (!done || pending.length) {
       signal?.throwIfAborted()
-      const next = await (pending.shift() ?? filters.next())
-      if (next.done === true) {
-        // The remaining queued pulls are also past the end of the generator.
-        pending.length = 0
-        break
+      const current = pending.length ? await pending.shift() : start(await iterator.next())
+      if (!current) continue
+      const { batch, rowCount, result } = current
+      // Serialize pulls, but overlap the reads and observe errors in order.
+      while (parallel && !done && pending.length < FILTER_CONCURRENCY - 1) {
+        const task = Promise.resolve(pending.at(-1)).then(async () => {
+          if (!done && !scanSignal.aborted) return start(await iterator.next())
+        })
+        task.then(item => item?.result).catch(() => {})
+        pending.push(task)
       }
-      const { batch, rowCount, result } = next.value
       const predicate = isPromiseLike(result) ? await result : result
       signal?.throwIfAborted()
       const { selection, selectedCount } = predicateSelection(predicate, rowCount)
@@ -193,11 +188,9 @@ export async function* filterBatchesAhead(source, expression, signal) {
   } finally {
     if (pending.length) {
       stop.abort()
-      // Queued pulls may be waiting on the source: close behind them without
-      // holding up the consumer.
-      filters.return(undefined).catch(() => {})
-    } else {
-      await filters.return(undefined)
+      iterator.return?.().catch(() => {})
+    } else if (!done) {
+      await iterator.return?.()
     }
   }
 }
@@ -215,10 +208,9 @@ export async function* distinctBatches(batches, signal) {
   const seen = new Set()
   for await (const batch of batches) {
     signal?.throwIfAborted()
-    const results = batch.columns.map(function readColumn(_column, columnIndex) {
+    const resolved = resolveColumnResults(batch.columns, function readColumn(_column, columnIndex) {
       return readBatchColumn({ batch, columnIndex, signal })
     })
-    const resolved = resolveColumnResults(results)
     const vectors = isPromiseLike(resolved) ? await resolved : resolved
     const rowCount = selectedRowCount(batch.selection)
     const indices = new Uint32Array(rowCount)

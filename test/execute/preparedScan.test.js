@@ -965,17 +965,19 @@ describe('prepared scans', () => {
     }))).resolves.toEqual([{ id: 1 }])
   })
 
-  it('keeps deferred cells readable after closing a filtered scan', async () => {
-    const controller = new AbortController()
-    /** @type {AsyncDataSource} */
-    const source = {
-      schema,
-      prepareScan(request) {
-        return {
-          schema,
-          residual: { filter: request.filter },
-          properties: { supportsPullSignal: true },
-          async *batches({ signal } = {}) {
+  it.each([
+    'SELECT payload FROM data WHERE keep',
+    'SELECT payload FROM (SELECT keep, payload FROM data LIMIT 10) t WHERE keep',
+  ])('closes a lazy scan without pulling past the requested batch for %s', async query => {
+    const closed = vi.fn()
+    const pulled = vi.fn()
+    const source = preparedSource(function prepareScan(request) {
+      return {
+        schema,
+        residual: { filter: request.filter, limit: request.limit },
+        properties: {},
+        async *batches({ signal } = {}) {
+          try {
             yield {
               selection: { type: 'all', length: 1 },
               columns: [
@@ -988,6 +990,65 @@ describe('prepared scans', () => {
                 },
               ],
             }
+            pulled()
+          } finally {
+            closed()
+          }
+        },
+      }
+    })
+    const result = executeSql({ tables: { data: source }, query })
+    if (!result.batches) throw new Error('expected native batches')
+    for await (const batch of result.batches()) {
+      expect(selectedRowCount(batch.selection)).toBe(1)
+      break
+    }
+    expect(pulled).not.toHaveBeenCalled()
+    expect(closed).toHaveBeenCalledTimes(1)
+
+    const rows = result.rows()
+    const first = await rows.next()
+    if (first.done) throw new Error('expected a row')
+    await rows.return(undefined)
+    await expect(first.value.cells.payload()).resolves.toBe('first')
+    expect(pulled).not.toHaveBeenCalled()
+    expect(closed).toHaveBeenCalledTimes(2)
+  })
+
+  it('automatically overlaps slow predicate reads and cancels stalled pulls on stream close', async () => {
+    const controller = new AbortController()
+    const started = Promise.withResolvers()
+    const closed = Promise.withResolvers()
+    /** @type {AsyncDataSource} */
+    const source = {
+      schema,
+      prepareScan(request) {
+        return {
+          schema,
+          residual: { filter: request.filter },
+          properties: {},
+          async *batches({ signal } = {}) {
+            try {
+              for (const value of ['first', 'second']) {
+                yield {
+                  selection: { type: 'all', length: 1 },
+                  columns: [
+                    {
+                      async read() {
+                        if (value === 'first') await new Promise(resolve => setTimeout(resolve, 5))
+                        else await started.promise
+                        return { type: 'constant', value: true, length: 1 }
+                      },
+                    },
+                    { type: 'constant', value, length: 1 },
+                  ],
+                }
+              }
+              started.resolve(undefined)
+              await new Promise(resolve => signal?.addEventListener('abort', resolve, { once: true }))
+            } finally {
+              closed.resolve(undefined)
+            }
           },
         }
       },
@@ -997,58 +1058,11 @@ describe('prepared scans', () => {
       query: 'SELECT payload FROM data WHERE keep',
       signal: controller.signal,
     })
-    const rows = result.rows()[Symbol.asyncIterator]()
-    const first = await rows.next()
-    if (first.done) throw new Error('expected a row')
-    await rows.return(undefined)
-    await expect(first.value.cells.payload()).resolves.toBe('first')
-  })
-
-  it.each([
-    { query: 'SELECT payload FROM data WHERE keep', supportsPullSignal: true, readAhead: true },
-    { query: 'SELECT payload FROM data WHERE keep', supportsPullSignal: false, readAhead: false },
-    { query: 'SELECT payload FROM (SELECT keep, payload FROM data LIMIT 10) t WHERE keep', supportsPullSignal: true, readAhead: false },
-  ])('closes the scan when the consumer stops for $query with read-ahead $readAhead', async ({ query, supportsPullSignal, readAhead }) => {
-    const controller = new AbortController()
-    const started = Promise.withResolvers()
-    const closed = vi.fn()
-    /** @type {AsyncDataSource} */
-    const source = {
-      schema,
-      prepareScan(request) {
-        return {
-          schema,
-          residual: { filter: request.filter },
-          properties: supportsPullSignal ? { supportsPullSignal } : {},
-          async *batches({ signal, pullSignal } = {}) {
-            try {
-              yield {
-                selection: { type: 'all', length: 1 },
-                columns: [
-                  { read() { return Promise.resolve({ type: 'constant', value: true, length: 1 }) } },
-                  { type: 'constant', value: 'first', length: 1 },
-                ],
-              }
-              started.resolve(undefined)
-              const cancellation = supportsPullSignal ? pullSignal : signal
-              await new Promise(resolve => cancellation?.addEventListener('abort', resolve, { once: true }))
-            } finally {
-              closed()
-            }
-          },
-        }
-      },
-    }
-    const result = executeSql({
-      tables: { data: source },
-      query,
-      signal: controller.signal,
-    })
     const stream = streamRowBatches(result, { batchRows: 1 })
     expect((await stream.next()).value).toEqual([{ payload: 'first' }])
-    if (readAhead) await started.promise
+    expect((await stream.next()).value).toEqual([{ payload: 'second' }])
     await stream.return(undefined)
-    expect(closed).toHaveBeenCalledTimes(1)
+    await closed.promise
     expect(controller.signal.aborted).toBe(false)
   })
 

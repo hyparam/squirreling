@@ -55,37 +55,39 @@ describe('batch operators', () => {
     const offsets = []
     /** @type {CompiledBatchExpression} */
     const expression = {
-      async evaluate({ rowOffset, onAsyncRead }) {
-        onAsyncRead?.()
+      async evaluate({ rowOffset, onSlowRead }) {
+        onSlowRead?.()
         offsets.push(rowOffset)
-        if (rowOffset === 0) await first.promise
-        if (rowOffset === 6) started.resolve(undefined)
-        return { type: 'constant', value: rowOffset !== 2, length: 2 }
+        if (rowOffset === 2) await first.promise
+        if (rowOffset === 8) started.resolve(undefined)
+        return { type: 'constant', value: rowOffset !== 4, length: 2 }
       },
     }
     const filtered = filterBatchesAhead(() => asyncValues(batches), expression)
+    expect((await filtered.next()).value).toBe(batches[0])
     const head = filtered.next()
     await started.promise
-    expect(offsets).toEqual([0, 2, 4, 6])
+    expect(offsets).toEqual([0, 2, 4, 6, 8])
     first.resolve(undefined)
-    expect((await head).value).toBe(batches[0])
-    expect(offsets).toEqual([0, 2, 4, 6])
-    expect(await Array.fromAsync(filtered)).toEqual(batches.slice(2))
+    expect((await head).value).toBe(batches[1])
+    expect(offsets).toEqual([0, 2, 4, 6, 8])
+    expect(await Array.fromAsync(filtered)).toEqual(batches.slice(3))
   })
 
   it('reports a later predicate failure only after earlier matches', async () => {
     /** @type {CompiledBatchExpression} */
     const expression = {
-      evaluate({ rowOffset, onAsyncRead }) {
-        onAsyncRead?.()
-        if (rowOffset) return Promise.reject(new Error('second batch failed'))
+      evaluate({ rowOffset, onSlowRead }) {
+        onSlowRead?.()
+        if (rowOffset === 2) return Promise.reject(new Error('third batch failed'))
         return Promise.resolve({ type: 'constant', value: true, length: 1 })
       },
     }
     const batch = deferredBatch([1])
-    const filtered = filterBatchesAhead(() => asyncValues([batch, batch]), expression)
+    const filtered = filterBatchesAhead(() => asyncValues([batch, batch, batch]), expression)
     expect((await filtered.next()).value).toBe(batch)
-    await expect(filtered.next()).rejects.toThrow('second batch failed')
+    expect((await filtered.next()).value).toBe(batch)
+    await expect(filtered.next()).rejects.toThrow('third batch failed')
   })
 
   it('cancels pending predicate reads when the consumer stops', async () => {
@@ -93,10 +95,10 @@ describe('batch operators', () => {
     const cancelled = vi.fn()
     /** @type {CompiledBatchExpression} */
     const expression = {
-      async evaluate({ rowOffset, signal, onAsyncRead }) {
-        onAsyncRead?.()
-        if (!rowOffset) await started.promise
-        else {
+      async evaluate({ rowOffset, signal, onSlowRead }) {
+        onSlowRead?.()
+        if (rowOffset === 1) await started.promise
+        if (rowOffset === 2) {
           started.resolve(undefined)
           await new Promise((_, reject) => signal.addEventListener('abort', () => {
             cancelled()
@@ -107,7 +109,8 @@ describe('batch operators', () => {
       },
     }
     const batch = deferredBatch([1])
-    const filtered = filterBatchesAhead(() => asyncValues([batch, batch]), expression)
+    const filtered = filterBatchesAhead(() => asyncValues([batch, batch, batch]), expression)
+    expect((await filtered.next()).value).toBe(batch)
     expect((await filtered.next()).value).toBe(batch)
     await filtered.return(undefined)
     expect(cancelled).toHaveBeenCalledTimes(1)
@@ -153,18 +156,30 @@ describe('batch operators', () => {
     expect(pulled).not.toHaveBeenCalled()
   })
 
-  it('stops without waiting for a stalled read-ahead pull', async () => {
-    const batch = deferredBatch([1])
-    /** @yields {AsyncBatch} */
-    async function* stalled() {
-      yield batch
-      await new Promise(() => {})
-    }
-    const expression = compileEvaluator(parseExpression('keep'), schema)
+  it('observes rejected column reads when a sibling throws during speculation', async () => {
+    const expression = compileEvaluator(parseExpression('keep = payload'), schema)
     if (!expression) throw new Error('expected expression to compile')
-    const filtered = filterBatchesAhead(stalled, expression)
+    const batch = valueBatch([1])
+    /** @type {AsyncBatch} */
+    const failing = {
+      selection: batch.selection,
+      columns: [
+        { read() { return Promise.reject(new Error('earlier read rejected')) } },
+        { read() { throw new Error('later read threw') } },
+      ],
+    }
+    /** @type {CompiledBatchExpression} */
+    const predicate = {
+      evaluate(context) {
+        if (context.batch === failing) return expression.evaluate(context)
+        context.onSlowRead?.()
+        return { type: 'constant', value: true, length: 1 }
+      },
+    }
+    const filtered = filterBatchesAhead(() => asyncValues([batch, batch, failing]), predicate)
     expect((await filtered.next()).value).toBe(batch)
-    expect(await filtered.return(undefined)).toEqual({ done: true, value: undefined })
+    expect((await filtered.next()).value).toBe(batch)
+    await expect(filtered.next()).rejects.toThrow('later read threw')
   })
 
   it('bounds predicate work when a downstream limit needs few matches', async () => {

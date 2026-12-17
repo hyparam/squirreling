@@ -24,9 +24,9 @@ export function bindQuerySignal(results, signal) {
     signal.throwIfAborted()
   }
   if (batches) {
-    results.batches = async function* boundBatches() {
+    results.batches = async function* boundBatches(options) {
       signal.throwIfAborted()
-      yield* batches.call(results)
+      yield* batches.call(results, options)
       signal.throwIfAborted()
     }
   }
@@ -82,7 +82,7 @@ export async function collect(results) {
   const { signal } = results
   signal?.throwIfAborted()
   if (results.batches) {
-    return await collectBatches(results.batches(), results.columns, signal)
+    return await collectBatches(results.batches({ materialize: true }), results.columns, signal)
   }
 
   // Materialize pre-resolved rows as they arrive, so a collected row does not

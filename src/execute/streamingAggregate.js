@@ -1,4 +1,4 @@
-import { selectedRowCount, valueAt } from '../backend/batch.js'
+import { resolveColumnResults, selectedRowCount, valueAt } from '../backend/batch.js'
 import { derivedAlias } from '../expression/alias.js'
 import { compileEvaluator } from '../expression/batch.js'
 import { evaluateExpr } from '../expression/evaluate.js'
@@ -505,10 +505,10 @@ function compileBatchAggregateInputs(groupBy, specs, columns, context) {
  * @param {number} rowOffset
  * @returns {Promise<(ColumnVector | undefined)[]>}
  */
-function evaluateBatchInputs(expressions, batch, context, rowOffset) {
-  return Promise.all(expressions.map(function evaluateInput(expression) {
+async function evaluateBatchInputs(expressions, batch, context, rowOffset) {
+  return await resolveColumnResults(expressions, function evaluateInput(expression) {
     return expression?.evaluate({ batch, selection: batch.selection, signal: context.signal, rowOffset })
-  }))
+  })
 }
 
 /**
@@ -609,7 +609,7 @@ async function accumulateGroups({ child, groupBy, specs, needsRow, context }) {
     : undefined
   if (batchInputs && child.batches) {
     let rowOffset = 0
-    for await (const batch of child.batches()) {
+    for await (const batch of child.batches({ materialize: true })) {
       await accumulateBatch({ batch, inputs: batchInputs, specs, groups, context, rowOffset })
       rowOffset += selectedRowCount(batch.selection)
       context.signal?.throwIfAborted()

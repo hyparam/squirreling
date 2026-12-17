@@ -5,6 +5,8 @@ export * from './ast.js'
 export { ParserState, Token, TokenType } from './parse/types.js'
 export { QueryPlan } from './plan/types.js'
 
+export type ReadBatches = (options?: { materialize: true }) => AsyncIterable<AsyncBatch>
+
 /**
  * Result of executing a SQL query.
  */
@@ -13,7 +15,8 @@ export interface QueryResults {
   signal?: AbortSignal
   columns: string[]
   rows(): AsyncGenerator<AsyncRow>
-  batches?(): AsyncIterable<AsyncBatch>
+  /** Materializing consumers finish reading each batch before advancing. */
+  batches?: ReadBatches
   numRows?: number
   maxRows?: number
 }
@@ -154,8 +157,6 @@ export interface ScanRequest {
 }
 
 export interface ScanProperties {
-  /** Opt into read-ahead by honoring pullSignal independently of deferred cells. */
-  supportsPullSignal?: boolean
   exactRows?: number
   maxRows?: number
 }
@@ -170,12 +171,7 @@ export interface PreparedScan {
   schema: RelationSchema
   residual: ScanResidual
   properties: ScanProperties
-  batches(options?: {
-    /** Caller cancellation, including deferred reads on yielded batches. */
-    signal?: AbortSignal
-    /** Use for pending pulls only. Includes caller cancellation and early close. */
-    pullSignal?: AbortSignal
-  }): AsyncIterable<AsyncBatch>
+  batches(options?: { signal?: AbortSignal }): AsyncIterable<AsyncBatch>
 }
 
 export type PrepareScan = (request: ScanRequest) => PreparedScan
