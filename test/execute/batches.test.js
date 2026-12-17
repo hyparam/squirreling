@@ -5,6 +5,7 @@ import { compileEvaluator } from '../../src/expression/batch.js'
 import { parseSql } from '../../src/parse/parse.js'
 
 /**
+ * @import { CompiledBatchExpression } from '../../src/internalTypes.js'
  * @import { AsyncBatch, ExprNode, ReadColumn } from '../../src/types.js'
  */
 
@@ -46,18 +47,132 @@ describe('batch operators', () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
+  it('overlaps at most four predicates and yields matches in source order', async () => {
+    const batches = Array.from({ length: 6 }, (_, i) => deferredBatch([i, i]))
+    const first = Promise.withResolvers()
+    const started = Promise.withResolvers()
+    /** @type {number[]} */
+    const offsets = []
+    /** @type {CompiledBatchExpression} */
+    const expression = {
+      async evaluate({ rowOffset }) {
+        offsets.push(rowOffset)
+        if (rowOffset === 0) await first.promise
+        if (rowOffset === 6) started.resolve(undefined)
+        return { type: 'constant', value: rowOffset !== 2, length: 2 }
+      },
+    }
+    const filtered = filterBatches(asyncValues(batches), expression)
+    const head = filtered.next()
+    await started.promise
+    expect(offsets).toEqual([0, 2, 4, 6])
+    first.resolve(undefined)
+    expect((await head).value).toBe(batches[0])
+    expect(offsets).toEqual([0, 2, 4, 6])
+    expect(await Array.fromAsync(filtered)).toEqual(batches.slice(2))
+  })
+
+  it('reports a later predicate failure only after earlier matches', async () => {
+    /** @type {CompiledBatchExpression} */
+    const expression = {
+      evaluate({ rowOffset }) {
+        if (rowOffset) return Promise.reject(new Error('second batch failed'))
+        return Promise.resolve({ type: 'constant', value: true, length: 1 })
+      },
+    }
+    const batch = deferredBatch([1])
+    const filtered = filterBatches(asyncValues([batch, batch]), expression)
+    expect((await filtered.next()).value).toBe(batch)
+    await expect(filtered.next()).rejects.toThrow('second batch failed')
+  })
+
+  it('cancels pending predicate reads when the consumer stops', async () => {
+    const started = Promise.withResolvers()
+    const cancelled = vi.fn()
+    /** @type {CompiledBatchExpression} */
+    const expression = {
+      async evaluate({ rowOffset, signal }) {
+        if (!rowOffset) await started.promise
+        else {
+          started.resolve(undefined)
+          await new Promise((_, reject) => signal.addEventListener('abort', () => {
+            cancelled()
+            reject(signal.reason)
+          }, { once: true }))
+        }
+        return { type: 'constant', value: true, length: 1 }
+      },
+    }
+    const batch = deferredBatch([1])
+    const filtered = filterBatches(asyncValues([batch, batch]), expression)
+    expect((await filtered.next()).value).toBe(batch)
+    await filtered.return(undefined)
+    expect(cancelled).toHaveBeenCalledTimes(1)
+  })
+
+  it('passes no signal to synchronous predicates when the caller gave none', async () => {
+    /** @type {(AbortSignal | undefined)[]} */
+    const signals = []
+    /** @type {CompiledBatchExpression} */
+    const expression = {
+      evaluate({ signal }) {
+        signals.push(signal)
+        return { type: 'constant', value: true, length: 1 }
+      },
+    }
+    const batch = valueBatch([1])
+    expect(await Array.fromAsync(filterBatches(asyncValues([batch, batch]), expression))).toEqual([batch, batch])
+    expect(signals).toEqual([undefined, undefined])
+  })
+
+  it('does not read ahead when no batch column is deferred', async () => {
+    /** @type {number[]} */
+    const offsets = []
+    /** @type {CompiledBatchExpression} */
+    const expression = {
+      evaluate({ rowOffset = 0 }) {
+        offsets.push(rowOffset)
+        return Promise.resolve({ type: 'constant', value: true, length: 1 })
+      },
+    }
+    const batch = valueBatch([1])
+    const filtered = filterBatches(asyncValues([batch, batch, batch]), expression)
+    expect((await filtered.next()).value).toBe(batch)
+    await filtered.return(undefined)
+    expect(offsets).toEqual([0])
+  })
+
+  it('stops without waiting for a stalled read-ahead pull', async () => {
+    const batch = deferredBatch([1])
+    /** @yields {AsyncBatch} */
+    async function* stalled() {
+      yield batch
+      await new Promise(() => {})
+    }
+    /** @type {CompiledBatchExpression} */
+    const expression = {
+      evaluate() {
+        return Promise.resolve({ type: 'constant', value: true, length: 1 })
+      },
+    }
+    const filtered = filterBatches(stalled(), expression)
+    expect((await filtered.next()).value).toBe(batch)
+    expect(await filtered.return(undefined)).toEqual({ done: true, value: undefined })
+  })
+
   it('bounds predicate work when a downstream limit needs few matches', async () => {
     /** @type {{ length: number, rowOffset: number }[]} */
     const evaluations = []
-    /** @type {import('../../src/internalTypes.js').CompiledBatchExpression} */
+    /** @type {CompiledBatchExpression} */
     const expression = {
       evaluate({ selection, rowOffset = 0 }) {
         const length = selectedRowCount(selection)
         evaluations.push({ length, rowOffset })
-        return { type: 'constant', value: true, length }
+        return Promise.resolve({ type: 'constant', value: true, length })
       },
     }
-    const batches = filterBatches(asyncValues([valueBatch(new Array(1_000).fill(true))]), expression, undefined, 1)
+    const batch = valueBatch(new Array(1_000).fill(true))
+    const batches = filterBatches(asyncValues([batch, batch]), expression, undefined, 1)
     const limited = []
 
     for await (const result of limitBatches(batches, 1)) limited.push(result)
@@ -75,7 +190,7 @@ describe('batch operators', () => {
   it('grows predicate windows while preserving row offsets for late matches', async () => {
     /** @type {{ length: number, rowOffset: number }[]} */
     const evaluations = []
-    /** @type {import('../../src/internalTypes.js').CompiledBatchExpression} */
+    /** @type {CompiledBatchExpression} */
     const expression = {
       evaluate({ selection, rowOffset = 0 }) {
         const length = selectedRowCount(selection)
@@ -170,6 +285,18 @@ function parseExpression(sql) {
  */
 async function* asyncValues(values) {
   yield* values
+}
+
+/**
+ * @param {import('../../src/types.js').SqlPrimitive[]} values
+ * @returns {AsyncBatch}
+ */
+function deferredBatch(values) {
+  /** @type {ReadColumn} */
+  function read() {
+    return { type: 'values', values, length: values.length }
+  }
+  return { selection: { type: 'all', length: values.length }, columns: [{ read }] }
 }
 
 /**

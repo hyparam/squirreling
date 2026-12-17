@@ -7,6 +7,7 @@ import { yieldToEventLoop } from './yield.js'
  * @import { AsyncBatch, BatchColumn, ColumnVector, ReadColumn, RowSelection, SqlPrimitive } from '../types.js'
  */
 
+const FILTER_CONCURRENCY = 4
 const INITIAL_FILTER_WINDOW_ROWS = 256
 const MAX_FILTER_WINDOW_ROWS = 16_384
 
@@ -65,18 +66,20 @@ export async function* limitBatches(batches, limit = Infinity, offset = 0, signa
  * @yields {AsyncBatch}
  */
 export async function* filterBatches(batches, expression, signal, targetRows) {
+  if (targetRows === undefined) {
+    yield* filterFullBatches(batches, expression, signal)
+    return
+  }
   let rowOffset = 0
   let matchedRows = 0
-  let windowRows = targetRows === undefined
-    ? Infinity
-    : Math.min(MAX_FILTER_WINDOW_ROWS, Math.max(INITIAL_FILTER_WINDOW_ROWS, targetRows))
+  let windowRows = Math.min(MAX_FILTER_WINDOW_ROWS, Math.max(INITIAL_FILTER_WINDOW_ROWS, targetRows))
   for await (const batch of batches) {
     signal?.throwIfAborted()
     const rowCount = selectedRowCount(batch.selection)
     let start = 0
     while (start < rowCount) {
       const remainingRows = rowCount - start
-      const requestedRows = targetRows !== undefined && matchedRows < targetRows
+      const requestedRows = matchedRows < targetRows
         ? windowRows
         : remainingRows
       const end = Math.min(rowCount, start + requestedRows)
@@ -100,7 +103,7 @@ export async function* filterBatches(batches, expression, signal, targetRows) {
       start = end
       matchedRows += selectedCount
 
-      if (targetRows !== undefined && matchedRows < targetRows) {
+      if (matchedRows < targetRows) {
         if (selectedCount === 0) {
           windowRows = Math.min(MAX_FILTER_WINDOW_ROWS, windowRows * 2)
         } else {
@@ -120,6 +123,84 @@ export async function* filterBatches(batches, expression, signal, targetRows) {
     rowOffset += rowCount
   }
   signal?.throwIfAborted()
+}
+
+/**
+ * Keep synchronous predicates lazy. After the first asynchronous read, queue
+ * up to four evaluations, consuming results and errors in input order.
+ *
+ * @param {AsyncIterable<AsyncBatch>} batches
+ * @param {CompiledBatchExpression} expression
+ * @param {AbortSignal} [signal]
+ * @yields {AsyncBatch}
+ */
+async function* filterFullBatches(batches, expression, signal) {
+  // Created with the first read-ahead, so serial predicates only ever see the
+  // caller's signal and keep their synchronous path when there is none.
+  /** @type {AbortController | undefined} */
+  let stop
+  let readSignal = signal
+
+  /**
+   * Pull batches serially but let predicate reads overlap. Wrapping the result
+   * keeps the generator from awaiting it before starting the next read.
+   *
+   * @yields {{ batch: AsyncBatch, rowCount: number, result: ColumnVector | Promise<ColumnVector> }}
+   */
+  async function* startFilters() {
+    let rowOffset = 0
+    for await (const batch of batches) {
+      readSignal?.throwIfAborted()
+      const rowCount = selectedRowCount(batch.selection)
+      if (!rowCount) continue
+      const result = expression.evaluate({ batch, selection: batch.selection, signal: readSignal, rowOffset })
+      rowOffset += rowCount
+      yield { batch, rowCount, result: isPromiseLike(result) ? Promise.resolve(result) : result }
+    }
+  }
+
+  const filters = startFilters()
+  const pending = []
+  try {
+    while (true) {
+      signal?.throwIfAborted()
+      const next = await (pending.shift() ?? filters.next())
+      if (next.done === true) {
+        // The remaining queued pulls are also past the end of the generator.
+        pending.length = 0
+        break
+      }
+      const { batch, rowCount, result } = next.value
+      // Only deferred columns can do I/O worth overlapping; an asynchronous
+      // predicate over materialized columns stays serial and lazy.
+      if (isPromiseLike(result) && batch.columns.some(isDeferredColumn)) {
+        if (!stop) {
+          stop = new AbortController()
+          readSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
+        }
+        while (pending.length < FILTER_CONCURRENCY - 1) {
+          const task = filters.next()
+          // Observe speculative failures immediately, then rethrow at their turn.
+          task.then(item => item.done === true ? undefined : item.value.result).catch(() => {})
+          pending.push(task)
+        }
+      }
+      const predicate = isPromiseLike(result) ? await result : result
+      signal?.throwIfAborted()
+      const { selection, selectedCount } = predicateSelection(predicate, rowCount)
+      if (selectedCount) yield selectedCount === rowCount ? batch : selectBatch(batch, selection)
+    }
+    signal?.throwIfAborted()
+  } finally {
+    if (pending.length) {
+      stop?.abort()
+      // Queued pulls may be waiting on the source: close behind them without
+      // holding up the consumer.
+      filters.return(undefined).catch(() => {})
+    } else {
+      await filters.return(undefined)
+    }
+  }
 }
 
 /**
@@ -246,6 +327,14 @@ function projectedBatchColumn(batch, columnIndex) {
     return readBatchColumn({ batch, columnIndex, selection, signal })
   }
   return { read: readProjectedColumn }
+}
+
+/**
+ * @param {BatchColumn} column
+ * @returns {boolean}
+ */
+function isDeferredColumn(column) {
+  return 'read' in column
 }
 
 /**
