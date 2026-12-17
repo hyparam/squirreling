@@ -5,6 +5,7 @@ import { yieldToEventLoop } from './yield.js'
 /**
  * @import { BatchProjection, CompiledBatchExpression } from '../internalTypes.js'
  * @import { AsyncBatch, BatchColumn, ColumnVector, ReadColumn, RowSelection, SqlPrimitive } from '../types.js'
+ * @typedef {AsyncIterable<AsyncBatch> | ((pullSignal?: AbortSignal) => AsyncIterable<AsyncBatch>)} FilterSource
  */
 
 const FILTER_CONCURRENCY = 4
@@ -59,17 +60,18 @@ export async function* limitBatches(batches, limit = Infinity, offset = 0, signa
  * Evaluates a predicate in adaptive windows when a downstream limit can stop
  * early, then composes selections without reading or copying payload columns.
  *
- * @param {AsyncIterable<AsyncBatch>} batches
+ * @param {FilterSource} source
  * @param {CompiledBatchExpression} expression
  * @param {AbortSignal} [signal]
  * @param {number} [targetRows] - Matches needed by a downstream limit.
  * @yields {AsyncBatch}
  */
-export async function* filterBatches(batches, expression, signal, targetRows) {
+export async function* filterBatches(source, expression, signal, targetRows) {
   if (targetRows === undefined) {
-    yield* filterFullBatches(batches, expression, signal)
+    yield* filterFullBatches(source, expression, signal)
     return
   }
+  const batches = typeof source === 'function' ? source(signal) : source
   let rowOffset = 0
   let matchedRows = 0
   let windowRows = Math.min(MAX_FILTER_WINDOW_ROWS, Math.max(INITIAL_FILTER_WINDOW_ROWS, targetRows))
@@ -129,16 +131,19 @@ export async function* filterBatches(batches, expression, signal, targetRows) {
  * Keep synchronous predicates lazy. After the first asynchronous read, queue
  * up to four evaluations, consuming results and errors in input order.
  *
- * @param {AsyncIterable<AsyncBatch>} batches
+ * @param {FilterSource} source
  * @param {CompiledBatchExpression} expression
  * @param {AbortSignal} [signal]
  * @yields {AsyncBatch}
  */
-async function* filterFullBatches(batches, expression, signal) {
-  // Created with the first read-ahead, so serial predicates only ever see the
-  // caller's signal and keep their synchronous path when there is none.
-  /** @type {AbortController | undefined} */
-  let stop
+async function* filterFullBatches(source, expression, signal) {
+  // The source needs its cancellation signal before the first pull. Keep
+  // the caller's signal for predicates until read-ahead actually starts.
+  const stop = new AbortController()
+  const pullSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
+  // An existing iterable cannot receive pullSignal to cancel a stalled next().
+  const canReadAhead = typeof source === 'function'
+  const batches = canReadAhead ? source(pullSignal) : source
   let readSignal = signal
 
   /**
@@ -173,11 +178,8 @@ async function* filterFullBatches(batches, expression, signal) {
       const { batch, rowCount, result } = next.value
       // Only deferred columns can do I/O worth overlapping; an asynchronous
       // predicate over materialized columns stays serial and lazy.
-      if (isPromiseLike(result) && batch.columns.some(isDeferredColumn)) {
-        if (!stop) {
-          stop = new AbortController()
-          readSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
-        }
+      if (canReadAhead && isPromiseLike(result) && batch.columns.some(isDeferredColumn)) {
+        readSignal = pullSignal
         while (pending.length < FILTER_CONCURRENCY - 1) {
           const task = filters.next()
           // Observe speculative failures immediately, then rethrow at their turn.
@@ -193,7 +195,7 @@ async function* filterFullBatches(batches, expression, signal) {
     signal?.throwIfAborted()
   } finally {
     if (pending.length) {
-      stop?.abort()
+      stop.abort()
       // Queued pulls may be waiting on the source: close behind them without
       // holding up the consumer.
       filters.return(undefined).catch(() => {})

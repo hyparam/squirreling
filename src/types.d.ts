@@ -168,7 +168,12 @@ export interface PreparedScan {
   schema: RelationSchema
   residual: ScanResidual
   properties: ScanProperties
-  batches(options?: { signal?: AbortSignal }): AsyncIterable<AsyncBatch>
+  batches(options?: {
+    /** Caller cancellation, including deferred reads on yielded batches. */
+    signal?: AbortSignal
+    /** Use for pending pulls only. Includes caller cancellation and early close. */
+    pullSignal?: AbortSignal
+  }): AsyncIterable<AsyncBatch>
 }
 
 export type PrepareScan = (request: ScanRequest) => PreparedScan

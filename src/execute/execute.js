@@ -552,14 +552,12 @@ function executePreparedScan({ plan, prepared, context, table }) {
 
   /** @returns {AsyncIterable<AsyncBatch>} */
   function makeBatches() {
-    /** @type {AsyncIterable<AsyncBatch>} */
-    let batches = prepared.batches({ signal })
-    if (residualFilter) {
-      const targetRows = residual.limit === undefined
-        ? undefined
-        : residual.limit + (residual.offset ?? 0)
-      batches = filterBatches(batches, residualFilter, signal, targetRows)
-    }
+    const targetRows = residual.limit === undefined
+      ? undefined
+      : residual.limit + (residual.offset ?? 0)
+    let batches = residualFilter
+      ? filterBatches(pullSignal => prepared.batches({ signal, pullSignal }), residualFilter, signal, targetRows)
+      : prepared.batches({ signal })
     if (residual.limit !== undefined || residual.offset) {
       batches = limitBatches(batches, residual.limit, residual.offset, signal)
     }

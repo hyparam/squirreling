@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { selectedRowCount } from '../../src/backend/batch.js'
-import { cachedDataSource, collect, executeSql } from '../../src/index.js'
+import { cachedDataSource, collect, executeSql, streamRowBatches } from '../../src/index.js'
 
 /**
  * @import { AsyncBatch, AsyncDataSource, PreparedScan, PrepareScan, ReadColumn, RelationSchema, RowSelection, ScanRequest, SqlPrimitive } from '../../src/types.js'
@@ -963,6 +963,91 @@ describe('prepared scans', () => {
       tables: { data: cachedDataSource(source) },
       query: 'SELECT id FROM data',
     }))).resolves.toEqual([{ id: 1 }])
+  })
+
+  it('keeps deferred cells readable after closing a filtered scan', async () => {
+    const controller = new AbortController()
+    /** @type {AsyncDataSource} */
+    const source = {
+      schema,
+      prepareScan(request) {
+        return {
+          schema,
+          residual: { filter: request.filter },
+          properties: {},
+          async *batches({ signal } = {}) {
+            yield {
+              selection: { type: 'all', length: 1 },
+              columns: [
+                { read() { return Promise.resolve({ type: 'constant', value: true, length: 1 }) } },
+                {
+                  read() {
+                    signal?.throwIfAborted()
+                    return { type: 'constant', value: 'first', length: 1 }
+                  },
+                },
+              ],
+            }
+          },
+        }
+      },
+    }
+    const result = executeSql({
+      tables: { data: source },
+      query: 'SELECT payload FROM data WHERE keep',
+      signal: controller.signal,
+    })
+    const rows = result.rows()[Symbol.asyncIterator]()
+    const first = await rows.next()
+    if (first.done) throw new Error('expected a row')
+    await rows.return(undefined)
+    await expect(first.value.cells.payload()).resolves.toBe('first')
+  })
+
+  it.each([
+    { query: 'SELECT payload FROM data WHERE keep', readAhead: true },
+    { query: 'SELECT payload FROM (SELECT keep, payload FROM data LIMIT 10) t WHERE keep', readAhead: false },
+  ])('closes the scan when the consumer stops for $query', async ({ query, readAhead }) => {
+    const controller = new AbortController()
+    const started = Promise.withResolvers()
+    const closed = vi.fn()
+    /** @type {AsyncDataSource} */
+    const source = {
+      schema,
+      prepareScan(request) {
+        return {
+          schema,
+          residual: { filter: request.filter },
+          properties: {},
+          async *batches({ pullSignal } = {}) {
+            try {
+              yield {
+                selection: { type: 'all', length: 1 },
+                columns: [
+                  { read() { return Promise.resolve({ type: 'constant', value: true, length: 1 }) } },
+                  { type: 'constant', value: 'first', length: 1 },
+                ],
+              }
+              started.resolve(undefined)
+              await new Promise(resolve => pullSignal?.addEventListener('abort', resolve, { once: true }))
+            } finally {
+              closed()
+            }
+          },
+        }
+      },
+    }
+    const result = executeSql({
+      tables: { data: source },
+      query,
+      signal: controller.signal,
+    })
+    const stream = streamRowBatches(result, { batchRows: 1 })
+    expect((await stream.next()).value).toEqual([{ payload: 'first' }])
+    if (readAhead) await started.promise
+    await stream.return(undefined)
+    expect(closed).toHaveBeenCalledTimes(1)
+    expect(controller.signal.aborted).toBe(false)
   })
 
   it('surfaces cooperative aborts from direct batch iteration', async () => {

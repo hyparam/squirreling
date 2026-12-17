@@ -6,7 +6,7 @@ import { parseSql } from '../../src/parse/parse.js'
 
 /**
  * @import { CompiledBatchExpression } from '../../src/internalTypes.js'
- * @import { AsyncBatch, ExprNode, ReadColumn } from '../../src/types.js'
+ * @import { AsyncBatch, ExprNode, ReadColumn, SqlPrimitive } from '../../src/types.js'
  */
 
 const schema = ['keep', 'payload']
@@ -62,7 +62,7 @@ describe('batch operators', () => {
         return { type: 'constant', value: rowOffset !== 2, length: 2 }
       },
     }
-    const filtered = filterBatches(asyncValues(batches), expression)
+    const filtered = filterBatches(() => asyncValues(batches), expression)
     const head = filtered.next()
     await started.promise
     expect(offsets).toEqual([0, 2, 4, 6])
@@ -81,7 +81,7 @@ describe('batch operators', () => {
       },
     }
     const batch = deferredBatch([1])
-    const filtered = filterBatches(asyncValues([batch, batch]), expression)
+    const filtered = filterBatches(() => asyncValues([batch, batch]), expression)
     expect((await filtered.next()).value).toBe(batch)
     await expect(filtered.next()).rejects.toThrow('second batch failed')
   })
@@ -104,7 +104,7 @@ describe('batch operators', () => {
       },
     }
     const batch = deferredBatch([1])
-    const filtered = filterBatches(asyncValues([batch, batch]), expression)
+    const filtered = filterBatches(() => asyncValues([batch, batch]), expression)
     expect((await filtered.next()).value).toBe(batch)
     await filtered.return(undefined)
     expect(cancelled).toHaveBeenCalledTimes(1)
@@ -121,7 +121,7 @@ describe('batch operators', () => {
       },
     }
     const batch = valueBatch([1])
-    expect(await Array.fromAsync(filterBatches(asyncValues([batch, batch]), expression))).toEqual([batch, batch])
+    expect(await Array.fromAsync(filterBatches(() => asyncValues([batch, batch]), expression))).toEqual([batch, batch])
     expect(signals).toEqual([undefined, undefined])
   })
 
@@ -136,7 +136,7 @@ describe('batch operators', () => {
       },
     }
     const batch = valueBatch([1])
-    const filtered = filterBatches(asyncValues([batch, batch, batch]), expression)
+    const filtered = filterBatches(() => asyncValues([batch, batch, batch]), expression)
     expect((await filtered.next()).value).toBe(batch)
     await filtered.return(undefined)
     expect(offsets).toEqual([0])
@@ -155,7 +155,7 @@ describe('batch operators', () => {
         return Promise.resolve({ type: 'constant', value: true, length: 1 })
       },
     }
-    const filtered = filterBatches(stalled(), expression)
+    const filtered = filterBatches(stalled, expression)
     expect((await filtered.next()).value).toBe(batch)
     expect(await filtered.return(undefined)).toEqual({ done: true, value: undefined })
   })
@@ -288,7 +288,7 @@ async function* asyncValues(values) {
 }
 
 /**
- * @param {import('../../src/types.js').SqlPrimitive[]} values
+ * @param {SqlPrimitive[]} values
  * @returns {AsyncBatch}
  */
 function deferredBatch(values) {
@@ -300,7 +300,7 @@ function deferredBatch(values) {
 }
 
 /**
- * @param {import('../../src/types.js').SqlPrimitive[]} values
+ * @param {SqlPrimitive[]} values
  * @returns {AsyncBatch}
  */
 function valueBatch(values) {
