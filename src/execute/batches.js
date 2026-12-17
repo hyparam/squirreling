@@ -7,6 +7,7 @@ import { yieldToEventLoop } from './yield.js'
  * @import { AsyncBatch, BatchColumn, ColumnVector, ReadColumn, RowSelection, SqlPrimitive } from '../types.js'
  */
 
+const FILTER_CONCURRENCY = 4
 const INITIAL_FILTER_WINDOW_ROWS = 256
 const MAX_FILTER_WINDOW_ROWS = 16_384
 
@@ -96,6 +97,7 @@ export async function* filterBatches(batches, expression, signal, targetRows) {
         rowOffset: rowOffset + start,
       })
       const predicate = isPromiseLike(result) ? await result : result
+      signal?.throwIfAborted()
       const { selection, selectedCount } = predicateSelection(predicate, windowRowCount)
       start = end
       matchedRows += selectedCount
@@ -123,6 +125,77 @@ export async function* filterBatches(batches, expression, signal, targetRows) {
 }
 
 /**
+ * Only materializing consumers can cancel the scan without invalidating
+ * deferred cells. Stay serial until a column read actually takes time.
+ *
+ * @param {(signal: AbortSignal) => AsyncIterable<AsyncBatch>} source
+ * @param {CompiledBatchExpression} expression
+ * @param {AbortSignal} [signal]
+ * @yields {AsyncBatch}
+ */
+export async function* filterBatchesAhead(source, expression, signal) {
+  const stop = new AbortController()
+  const scanSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
+  const iterator = source(scanSignal)[Symbol.asyncIterator]()
+  let rowOffset = 0
+  let done = false
+  let parallel = false
+  /** @type {Promise<ReturnType<typeof start>>[]} */
+  const pending = []
+
+  /**
+   * @param {IteratorResult<AsyncBatch>} next
+   * @returns {{ batch: AsyncBatch, rowCount: number, result: ColumnVector | Promise<ColumnVector> } | undefined}
+   */
+  function start(next) {
+    scanSignal.throwIfAborted()
+    if (next.done) {
+      done = true
+      return
+    }
+    const batch = next.value
+    const rowCount = selectedRowCount(batch.selection)
+    if (!rowCount) return
+    const result = expression.evaluate({
+      batch, selection: batch.selection, rowOffset,
+      signal: parallel ? scanSignal : signal,
+      onSlowRead: parallel ? undefined : () => { parallel = true },
+    })
+    rowOffset += rowCount
+    return { batch, rowCount, result }
+  }
+
+  try {
+    while (!done || pending.length) {
+      signal?.throwIfAborted()
+      const current = pending.length ? await pending.shift() : start(await iterator.next())
+      if (!current) continue
+      const { batch, rowCount, result } = current
+      // Serialize pulls, but overlap the reads and observe errors in order.
+      while (parallel && !done && pending.length < FILTER_CONCURRENCY - 1) {
+        const task = Promise.resolve(pending.at(-1)).then(async () => {
+          if (!done && !scanSignal.aborted) return start(await iterator.next())
+        })
+        task.then(item => item?.result).catch(() => {})
+        pending.push(task)
+      }
+      const predicate = isPromiseLike(result) ? await result : result
+      signal?.throwIfAborted()
+      const { selection, selectedCount } = predicateSelection(predicate, rowCount)
+      if (selectedCount) yield selectedCount === rowCount ? batch : selectBatch(batch, selection)
+    }
+    signal?.throwIfAborted()
+  } finally {
+    if (pending.length) {
+      stop.abort()
+      await iterator.return?.().catch(() => {})
+    } else if (!done) {
+      await iterator.return?.()
+    }
+  }
+}
+
+/**
  * Removes duplicate rows while retaining zero-copy selections over the input
  * batches. DISTINCT requires every output column as both a key and payload, so
  * resolving all batch columns here does not introduce eager payload work.
@@ -135,10 +208,9 @@ export async function* distinctBatches(batches, signal) {
   const seen = new Set()
   for await (const batch of batches) {
     signal?.throwIfAborted()
-    const results = batch.columns.map(function readColumn(_column, columnIndex) {
+    const resolved = resolveColumnResults(batch.columns, function readColumn(_column, columnIndex) {
       return readBatchColumn({ batch, columnIndex, signal })
     })
-    const resolved = resolveColumnResults(results)
     const vectors = isPromiseLike(resolved) ? await resolved : resolved
     const rowCount = selectedRowCount(batch.selection)
     const indices = new Uint32Array(rowCount)

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { selectedRowCount } from '../../src/backend/batch.js'
-import { cachedDataSource, collect, executeSql } from '../../src/index.js'
+import { cachedDataSource, collect, executeSql, streamRowBatches } from '../../src/index.js'
 
 /**
  * @import { AsyncBatch, AsyncDataSource, PreparedScan, PrepareScan, ReadColumn, RelationSchema, RowSelection, ScanRequest, SqlPrimitive } from '../../src/types.js'
@@ -963,6 +963,107 @@ describe('prepared scans', () => {
       tables: { data: cachedDataSource(source) },
       query: 'SELECT id FROM data',
     }))).resolves.toEqual([{ id: 1 }])
+  })
+
+  it.each([
+    'SELECT payload FROM data WHERE keep',
+    'SELECT payload FROM (SELECT keep, payload FROM data LIMIT 10) t WHERE keep',
+  ])('closes a lazy scan without pulling past the requested batch for %s', async query => {
+    const closed = vi.fn()
+    const pulled = vi.fn()
+    const source = preparedSource(function prepareScan(request) {
+      return {
+        schema,
+        residual: { filter: request.filter, limit: request.limit },
+        properties: {},
+        async *batches({ signal } = {}) {
+          try {
+            yield {
+              selection: { type: 'all', length: 1 },
+              columns: [
+                { read() { return Promise.resolve({ type: 'constant', value: true, length: 1 }) } },
+                {
+                  read() {
+                    signal?.throwIfAborted()
+                    return { type: 'constant', value: 'first', length: 1 }
+                  },
+                },
+              ],
+            }
+            pulled()
+          } finally {
+            closed()
+          }
+        },
+      }
+    })
+    const result = executeSql({ tables: { data: source }, query })
+    if (!result.batches) throw new Error('expected native batches')
+    for await (const batch of result.batches()) {
+      expect(selectedRowCount(batch.selection)).toBe(1)
+      break
+    }
+    expect(pulled).not.toHaveBeenCalled()
+    expect(closed).toHaveBeenCalledTimes(1)
+
+    const rows = result.rows()
+    const first = await rows.next()
+    if (first.done) throw new Error('expected a row')
+    await rows.return(undefined)
+    await expect(first.value.cells.payload()).resolves.toBe('first')
+    expect(pulled).not.toHaveBeenCalled()
+    expect(closed).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps stream pulls serial after a slow predicate read', async () => {
+    const controller = new AbortController()
+    const pulled = vi.fn()
+    const closed = vi.fn()
+    /** @type {AsyncDataSource} */
+    const source = {
+      schema,
+      prepareScan(request) {
+        return {
+          schema,
+          residual: { filter: request.filter },
+          properties: {},
+          async *batches() {
+            try {
+              for (const value of ['first', 'second']) {
+                yield {
+                  selection: { type: 'all', length: 1 },
+                  columns: [
+                    {
+                      async read() {
+                        if (value === 'first') await new Promise(resolve => setTimeout(resolve, 5))
+                        return { type: 'constant', value: true, length: 1 }
+                      },
+                    },
+                    { type: 'constant', value, length: 1 },
+                  ],
+                }
+              }
+              pulled()
+            } finally {
+              await new Promise(resolve => setImmediate(resolve))
+              closed()
+            }
+          },
+        }
+      },
+    }
+    const result = executeSql({
+      tables: { data: source },
+      query: 'SELECT payload FROM data WHERE keep',
+      signal: controller.signal,
+    })
+    const stream = streamRowBatches(result, { batchRows: 1 })
+    expect((await stream.next()).value).toEqual([{ payload: 'first' }])
+    expect((await stream.next()).value).toEqual([{ payload: 'second' }])
+    await stream.return(undefined)
+    expect(pulled).not.toHaveBeenCalled()
+    expect(closed).toHaveBeenCalledTimes(1)
+    expect(controller.signal.aborted).toBe(false)
   })
 
   it('surfaces cooperative aborts from direct batch iteration', async () => {

@@ -14,6 +14,8 @@ import { evaluateStringFunc } from './strings.js'
  */
 
 const YIELD_INTERVAL = 4000
+// Ignore immediately resolved reads and measure only the wait before kernel execution.
+const SLOW_READ_MS = 1
 
 /**
  * Compile a vector kernel when every dependency may be read eagerly.
@@ -61,10 +63,7 @@ export function compileEvaluator(node, columns, filterOnly = false) {
     const apply = binaryApplier(node)
     return {
       async evaluate(context) {
-        const [leftVector, rightVector] = await Promise.all([
-          left.evaluate(context),
-          right.evaluate(context),
-        ])
+        const [leftVector, rightVector] = await resolveColumnResults([left, right], argument => argument.evaluate(context))
         return evaluateValues(context, function binaryValue(rowIndex) {
           return apply(node, valueAt(leftVector, rowIndex), valueAt(rightVector, rowIndex))
         })
@@ -109,12 +108,13 @@ function compileKernelEvaluator(node, columns) {
     evaluate(context) {
       const { batch, selection, signal, rowOffset = 0, rowOrdinals } = context
       signal?.throwIfAborted()
-      const results = dependencies.map(function readDependency(columnIndex) {
+      const vectors = resolveColumnResults(dependencies, function readDependency(columnIndex) {
         return readBatchColumn({ batch, columnIndex, selection, signal })
       })
-      const vectors = resolveColumnResults(results)
       if (isPromiseLike(vectors)) {
+        const started = context.onSlowRead && performance.now()
         return vectors.then(function evaluateResolved(resolved) {
+          if (started !== undefined && performance.now() - started >= SLOW_READ_MS) context.onSlowRead?.()
           signal?.throwIfAborted()
           return evaluateKernel(kernel, resolved, selection, signal, rowOffset, rowOrdinals)
         })
@@ -319,9 +319,7 @@ function compileFunctionEvaluator(node, columns) {
   const regexpCache = funcName === 'REGEXP_LIKE' && node.args[1]?.type === 'literal' ? {} : undefined
   return {
     async evaluate(context) {
-      const vectors = await Promise.all(arguments_.map(function evaluateArgument(argument) {
-        return argument.evaluate(context)
-      }))
+      const vectors = await resolveColumnResults(arguments_, argument => argument.evaluate(context))
       return evaluateValues(context, function functionValue(rowIndex, streamRowIndex) {
         const args = vectors.map(function argumentValue(vector) { return valueAt(vector, rowIndex) })
         if (funcName === 'NULLIF') return sqlEquals(args[0], args[1]) ? null : args[0]

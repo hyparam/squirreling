@@ -22,11 +22,12 @@ export async function* streamRowBatches(results, { batchRows = 1024 } = {}) {
   if (!Number.isSafeInteger(batchRows) || batchRows < 1) throw new RangeError('batchRows must be a positive integer')
   signal?.throwIfAborted()
   if (results.batches) {
+    // A consumer can stop between chunks while a speculative pull is blocked.
     for await (const batch of results.batches()) {
       signal?.throwIfAborted()
       const count = selectedRowCount(batch.selection)
       if (!count) continue
-      const vectors = await resolveColumnResults(batch.columns.map(async (_, columnIndex) => readBatchColumn({ batch, columnIndex, signal })))
+      const vectors = await resolveColumnResults(batch.columns, (_, columnIndex) => readBatchColumn({ batch, columnIndex, signal }))
       for (let start = 0; start < count; start += batchRows) {
         signal?.throwIfAborted()
         const end = Math.min(start + batchRows, count)

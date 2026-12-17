@@ -2,7 +2,7 @@ import { batchesToRows } from '../backend/batchAdapters.js'
 import { bindQuerySignal } from './utils.js'
 
 /**
- * @import { AsyncBatch, QueryResults } from '../types.js'
+ * @import { QueryResults, ReadBatches } from '../types.js'
  */
 
 /**
@@ -12,7 +12,7 @@ import { bindQuerySignal } from './utils.js'
  * @param {string[]} options.columns
  * @param {number} [options.numRows]
  * @param {number} [options.maxRows]
- * @param {() => AsyncIterable<AsyncBatch>} options.batches
+ * @param {ReadBatches} options.batches
  * @param {AbortSignal} [options.signal]
  * @returns {QueryResults}
  */
