@@ -140,6 +140,8 @@ export async function* filterBatchesAhead(source, expression, signal) {
   let rowOffset = 0
   let done = false
   let parallel = false
+  let pulling = false
+  let failed = false
   /** @type {Promise<ReturnType<typeof start>>[]} */
   const pending = []
 
@@ -165,6 +167,17 @@ export async function* filterBatchesAhead(source, expression, signal) {
     return { batch, rowCount, result }
   }
 
+  /** @returns {Promise<ReturnType<typeof start>>} */
+  async function readAhead() {
+    if (done || scanSignal.aborted) return
+    pulling = true
+    try {
+      return start(await iterator.next())
+    } finally {
+      pulling = false
+    }
+  }
+
   try {
     while (!done || pending.length) {
       signal?.throwIfAborted()
@@ -173,9 +186,7 @@ export async function* filterBatchesAhead(source, expression, signal) {
       const { batch, rowCount, result } = current
       // Serialize pulls, but overlap the reads and observe errors in order.
       while (parallel && !done && pending.length < FILTER_CONCURRENCY - 1) {
-        const task = Promise.resolve(pending.at(-1)).then(async () => {
-          if (!done && !scanSignal.aborted) return start(await iterator.next())
-        })
+        const task = Promise.resolve(pending.at(-1)).then(readAhead)
         task.then(item => item?.result).catch(() => {})
         pending.push(task)
       }
@@ -185,10 +196,19 @@ export async function* filterBatchesAhead(source, expression, signal) {
       if (selectedCount) yield selectedCount === rowCount ? batch : selectBatch(batch, selection)
     }
     signal?.throwIfAborted()
+  } catch (error) {
+    failed = true
+    throw error
   } finally {
-    if (pending.length) {
+    if (pending.length || failed) {
       stop.abort()
-      await iterator.return?.().catch(() => {})
+      try {
+        // Async generators queue return behind next, which may ignore abort.
+        if (pulling) void iterator.return?.().catch(() => {})
+        else if (!done) await iterator.return?.()
+      } catch {
+        // Cancellation must not replace the original error.
+      }
     } else if (!done) {
       await iterator.return?.()
     }

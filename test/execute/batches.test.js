@@ -116,6 +116,61 @@ describe('batch operators', () => {
     expect(cancelled).toHaveBeenCalledTimes(1)
   })
 
+  it('reports a predicate failure before a blocked speculative pull finishes', async () => {
+    const batch = valueBatch([1])
+    const pulling = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const closed = Promise.withResolvers()
+    /** @yields {AsyncBatch} */
+    async function* source() {
+      try {
+        yield batch
+        yield batch
+        pulling.resolve(undefined)
+        await release.promise
+        yield batch
+      } finally {
+        closed.resolve(undefined)
+      }
+    }
+    /** @type {CompiledBatchExpression} */
+    const expression = {
+      async evaluate({ onSlowRead, rowOffset }) {
+        onSlowRead?.()
+        if (rowOffset) {
+          await pulling.promise
+          throw new Error('predicate failed')
+        }
+        return { type: 'constant', value: true, length: 1 }
+      },
+    }
+    const filtered = filterBatchesAhead(source, expression)
+    await filtered.next()
+    try {
+      const timeout = new Promise(resolve => setImmediate(resolve))
+      await expect(Promise.race([filtered.next(), timeout])).rejects.toThrow('predicate failed')
+    } finally {
+      release.resolve(undefined)
+      await closed.promise
+    }
+  })
+
+  it('preserves a first predicate failure when serial cleanup also fails', async () => {
+    /** @yields {AsyncBatch} */
+    async function* source() {
+      try {
+        yield valueBatch([1])
+      } finally {
+        await Promise.reject(new Error('cleanup failed'))
+      }
+    }
+    /** @type {CompiledBatchExpression} */
+    const expression = {
+      evaluate() { throw new Error('predicate failed') },
+    }
+    await expect(filterBatchesAhead(source, expression).next()).rejects.toThrow('predicate failed')
+  })
+
   it('awaits speculative cleanup and preserves the original failure', async () => {
     const batch = valueBatch([1])
     const closed = vi.fn()
