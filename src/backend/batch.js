@@ -30,20 +30,23 @@ export function isPromiseLike(value) {
 }
 
 /**
- * Avoids a promise boundary when every column is already loaded synchronously.
+ * Start independent reads together without forcing synchronous columns
+ * through promises. A later read can throw before Promise.all runs.
  *
- * @param {ColumnResult[]} results
+ * @template T
+ * @param {readonly T[]} inputs
+ * @param {(input: T, index: number) => ColumnResult} read
  * @returns {ColumnVector[] | Promise<ColumnVector[]>}
  */
-export function resolveColumnResults(results) {
-  if (results.some(isPromiseLike)) return Promise.all(results)
-  /** @type {ColumnVector[]} */
-  const vectors = []
-  for (const result of results) {
-    if (isPromiseLike(result)) throw new Error('Unexpected asynchronous column result')
-    vectors.push(result)
+export function resolveColumnResults(inputs, read) {
+  const results = new Array(inputs.length)
+  try {
+    for (let i = 0; i < inputs.length; i++) results[i] = read(inputs[i], i)
+  } catch (error) {
+    void Promise.allSettled(results)
+    throw error
   }
-  return vectors
+  return results.some(isPromiseLike) ? Promise.all(results) : results
 }
 
 /**

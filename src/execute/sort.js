@@ -156,7 +156,7 @@ export function executeSort(plan, context) {
         : Math.min(child.maxRows ?? Infinity, topK),
       batches() {
         return sortBatches({
-          batches: readChildBatches(),
+          batches: readChildBatches({ materialize: true }),
           keys,
           orderBy: plan.orderBy,
           columnCount: child.columns.length,

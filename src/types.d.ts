@@ -5,6 +5,8 @@ export * from './ast.js'
 export { ParserState, Token, TokenType } from './parse/types.js'
 export { QueryPlan } from './plan/types.js'
 
+export type ReadBatches = (options?: { materialize: true }) => AsyncIterable<AsyncBatch>
+
 /**
  * Result of executing a SQL query.
  */
@@ -13,7 +15,8 @@ export interface QueryResults {
   signal?: AbortSignal
   columns: string[]
   rows(): AsyncGenerator<AsyncRow>
-  batches?(): AsyncIterable<AsyncBatch>
+  /** Materializing consumers finish reading each batch before advancing. */
+  batches?: ReadBatches
   numRows?: number
   maxRows?: number
 }

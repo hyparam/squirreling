@@ -49,9 +49,9 @@ export async function* sortBatches({ batches, keys, orderBy, columnCount, topK, 
     // A throwaway batch identity keeps key dependency vectors out of the
     // source batch's read cache, so retaining the source pins no key copies.
     const keyBatch = { selection: batch.selection, columns: batch.columns }
-    const vectors = await resolveColumnResults(keys.map(function evaluateKey(key) {
+    const vectors = await resolveColumnResults(keys, function evaluateKey(key) {
       return key.evaluate({ batch: keyBatch, selection: keyBatch.selection, signal, rowOffset })
-    }))
+    })
     const sourceId = sources.length
     sources.push(batch)
     for (let row = 0; row < count; row++) {
@@ -232,7 +232,7 @@ function gatheredBatch({ states, sourceIds, baseRows, order, start, end, columnC
  * @returns {ColumnVector | Promise<ColumnVector>}
  */
 function gatherColumn(reads, columnIndex, length, signal) {
-  const results = reads.map(function readSource(read) {
+  const resolved = resolveColumnResults(reads, function readSource(read) {
     return readSourceRows(read, columnIndex, signal)
   })
   /**
@@ -251,7 +251,6 @@ function gatherColumn(reads, columnIndex, length, signal) {
     }
     return { type: 'values', values, length }
   }
-  const resolved = resolveColumnResults(results)
   return isPromiseLike(resolved) ? resolved.then(place) : place(resolved)
 }
 

@@ -92,10 +92,9 @@ export async function collectBatches(batches, names, signal) {
   /** @type {Record<string, SqlPrimitive>[]} */
   const rows = []
   for await (const batch of batches) {
-    const results = batch.columns.map(function readColumn(_column, columnIndex) {
+    const vectors = await resolveColumnResults(batch.columns, function readColumn(_column, columnIndex) {
       return readBatchColumn({ batch, columnIndex, signal })
     })
-    const vectors = await resolveColumnResults(results)
     const rowCount = selectedRowCount(batch.selection)
     for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) {
       if (signal && rowIndex % 4000 === 0) {
