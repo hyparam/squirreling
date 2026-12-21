@@ -1,5 +1,8 @@
 # Squirreling Changelog
 
+## [0.17.17]
+ - Faster filters on slow asynchronous data sources, by overlapping column reads
+
 ## [0.17.16]
  - Faster joins with unqualified columns, by reading fewer columns from each table
 
