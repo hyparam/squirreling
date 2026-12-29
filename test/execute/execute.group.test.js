@@ -116,6 +116,19 @@ describe('executeSql - GROUP BY', () => {
     ])
   })
 
+  it.each([
+    'SELECT city, COUNT(*) FROM users GROUP BY city ORDER BY 2 DESC',
+    'SELECT city, COUNT(*) FROM users GROUP BY 1 HAVING COUNT(*) > 1 ORDER BY 2 DESC LIMIT 2',
+    'SELECT u.city, COUNT(*) FROM users u JOIN users v ON u.id = v.id GROUP BY u.city ORDER BY 2 DESC',
+    'SELECT city, count_all FROM (SELECT city, COUNT(*) FROM users GROUP BY city ORDER BY 2 DESC) t',
+  ])('should order by the position of an unaliased aggregate: %s', async query => {
+    const result = await collect(executeSql({ tables: { users }, query }))
+    expect(result).toEqual([
+      { city: 'NYC', count_all: 3 },
+      { city: 'LA', count_all: 2 },
+    ])
+  })
+
   it('should throw for out-of-range GROUP BY position', () => {
     expect(() => executeSql({
       tables: { users },
