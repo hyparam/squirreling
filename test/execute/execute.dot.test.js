@@ -143,6 +143,36 @@ describe('columns with dots in names', () => {
     })
   })
 
+  describe('JOIN with dotted column names', () => {
+    const pokemon = [{ '#': 1, Name: 'Bulbasaur', 'Sp. Atk': 65, 'Sp. Def': 66 }]
+    const rowgroups = [{ numbers: 1 }]
+    const joined = [{ '#': 1, Name: 'Bulbasaur', 'Sp. Atk': 65, 'Sp. Def': 66, numbers: 1 }]
+
+    /** @type {[string, string, Record<string, any>[]][]} */
+    const cases = [
+      ['table.*', 'SELECT p.*, r.numbers FROM pokemon p JOIN rowgroups r ON p."#" = r.numbers', joined],
+      ['* in a hash join', 'SELECT * FROM pokemon p JOIN rowgroups r ON p."#" = r.numbers', joined],
+      ['* in a nested loop join', 'SELECT * FROM pokemon p JOIN rowgroups r ON p."#" <= r.numbers', joined],
+      ['* in a positional join', 'SELECT * FROM pokemon p POSITIONAL JOIN rowgroups r', joined],
+      ['* in a lateral join', 'SELECT * FROM pokemon p CROSS JOIN UNNEST([1]) AS u(numbers)', joined],
+      ['* with dots on the right', 'SELECT r.*, p.* FROM rowgroups r JOIN pokemon p ON p."#" = r.numbers', joined],
+      ['* in a chained join', 'SELECT p.*, s.numbers FROM pokemon p JOIN rowgroups r ON p."#" = r.numbers JOIN rowgroups s ON s.numbers = r.numbers', joined],
+      ['* without a match', 'SELECT * FROM pokemon p LEFT JOIN rowgroups r ON p."Sp. Atk" = r.numbers', [{ ...joined[0], numbers: null }]],
+    ]
+    it.each(cases)('should keep dotted columns with %s', async (_, query, expected) => {
+      const result = await collect(executeSql({ tables: { pokemon, rowgroups }, query }))
+      expect(result).toEqual(expected)
+    })
+
+    it('should tell apart dotted columns with the same name in both tables', async () => {
+      const result = await collect(executeSql({
+        tables: { a: [{ id: 1, 'x.y': 'left' }], b: [{ id: 1, 'x.y': 'right' }] },
+        query: 'SELECT a."x.y" AS l, b."x.y" AS r FROM a JOIN b ON a.id = b.id',
+      }))
+      expect(result).toEqual([{ l: 'left', r: 'right' }])
+    })
+  })
+
   describe('struct field references', () => {
     it('should project a struct field', async () => {
       const rows = [{ obj: { x: 1 } }, { obj: { x: 2 } }]
