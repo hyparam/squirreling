@@ -7,7 +7,7 @@ import { yieldToEventLoop } from './yield.js'
 
 /**
  * @import { AsyncCells, AsyncRow, ExecuteContext, QueryResults } from '../types.js'
- * @import { HashJoinNode, NestedLoopJoinNode, PositionalJoinNode } from '../plan/types.js'
+ * @import { HashJoinNode, NestedLoopJoinNode, PositionalJoinNode, QueryPlan } from '../plan/types.js'
  */
 
 // Yield to the event loop every 4000 iterations so that aborts can actually fire
@@ -33,9 +33,9 @@ export function executeNestedLoopJoin(plan, context) {
   const rightSize = right.numRows ?? right.maxRows
   const swap = leftSize !== undefined && rightSize !== undefined && leftSize < rightSize
   return {
-    columns: mergeColumnNames(left.columns, right.columns, plan.leftAlias, plan.rightAlias),
+    columns: mergeColumnNames(left.columns, right.columns, leftPrefix(plan), plan.rightAlias),
     async *rows() {
-      const leftTable = plan.leftAlias
+      const leftTable = leftPrefix(plan)
       const rightTable = plan.rightAlias
       const inner = swap ? left : right
       const outer = swap ? right : left
@@ -130,9 +130,9 @@ function executeLateralJoin(plan, context) {
   // Right columns are known statically for table functions (the common case).
   const rightCols = plan.right.type === 'TableFunction' ? plan.right.columnNames : []
   return {
-    columns: mergeColumnNames(left.columns, rightCols, plan.leftAlias, plan.rightAlias),
+    columns: mergeColumnNames(left.columns, rightCols, leftPrefix(plan), plan.rightAlias),
     async *rows() {
-      const leftTable = plan.leftAlias
+      const leftTable = leftPrefix(plan)
       const rightTable = plan.rightAlias
 
       for await (const leftRow of left.rows()) {
@@ -181,12 +181,12 @@ export function executePositionalJoin(plan, context) {
   const numRows = left.numRows !== undefined && right.numRows !== undefined
     ? Math.max(left.numRows, right.numRows) : undefined
   return {
-    columns: mergeColumnNames(left.columns, right.columns, plan.leftAlias, plan.rightAlias),
+    columns: mergeColumnNames(left.columns, right.columns, leftPrefix(plan), plan.rightAlias),
     numRows,
     maxRows: maxBounds(left.maxRows, right.maxRows),
     async *rows() {
       const { signal } = context
-      const leftTable = plan.leftAlias
+      const leftTable = leftPrefix(plan)
       const rightTable = plan.rightAlias
 
       // Zip both sides in lockstep without buffering either; the shorter
@@ -237,9 +237,9 @@ export function executeHashJoin(plan, context) {
       ? filterScore(plan.left) > filterScore(plan.right)
       : leftSize !== undefined && rightSize !== undefined && leftSize < rightSize
   return {
-    columns: mergeColumnNames(left.columns, right.columns, plan.leftAlias, plan.rightAlias),
+    columns: mergeColumnNames(left.columns, right.columns, leftPrefix(plan), plan.rightAlias),
     async *rows() {
-      const leftTable = plan.leftAlias
+      const leftTable = leftPrefix(plan)
       const rightTable = plan.rightAlias
       const { residual } = plan
       const build = swap ? left : right
@@ -298,7 +298,7 @@ export function executeHashJoin(plan, context) {
 
       if (!probeOuter && !hashMap.groups.size && !buildOuter) return
       if (!probeOuter && hashMap.groups.size) {
-        const filtered = filters.apply(swap ? plan.right : plan.left, probeKeys, swap ? rightTable : leftTable, context.tables)
+        const filtered = filters.apply(swap ? plan.right : plan.left, probeKeys, swap ? plan.rightAlias : plan.leftAlias, context.tables)
         probe = executePlan({ plan: filtered, context: { ...context, deferScans: true } })
       }
 
@@ -352,13 +352,44 @@ export function executeHashJoin(plan, context) {
 }
 
 /**
+ * Table name to put in front of the left columns of a join. Undefined when the
+ * left side is a join itself, because its columns already carry their table.
+ * Column names can contain dots, so the names alone do not tell.
+ *
+ * @param {HashJoinNode | NestedLoopJoinNode | PositionalJoinNode} plan
+ * @returns {string | undefined}
+ */
+function leftPrefix(plan) {
+  const { left, leftAlias } = plan
+  return isJoin(left) ? undefined : leftAlias
+}
+
+/**
+ * @param {QueryPlan} plan
+ * @returns {boolean}
+ */
+function isJoin(plan) {
+  if (plan.type === 'Filter') return isJoin(plan.child)
+  return plan.type === 'HashJoin' || plan.type === 'NestedLoopJoin' || plan.type === 'PositionalJoin'
+}
+
+/**
+ * @param {string} column
+ * @param {string | undefined} table
+ * @returns {string}
+ */
+function qualify(column, table) {
+  return table === undefined ? column : `${table}.${column}`
+}
+
+/**
  * Merges an enclosing correlated outer row with a lateral join's left row.
  * Outer cells are kept as-is; left cells are added under a qualified alias
  * so qualified refs on either side resolve unambiguously.
  *
  * @param {AsyncRow} outerRow
  * @param {AsyncRow} leftRow
- * @param {string} leftTable
+ * @param {string | undefined} leftTable
  * @returns {AsyncRow}
  */
 function mergeOuterRows(outerRow, leftRow, leftTable) {
@@ -366,7 +397,7 @@ function mergeOuterRows(outerRow, leftRow, leftTable) {
   /** @type {AsyncCells} */
   const cells = { ...outerRow.cells }
   for (const [key, cell] of Object.entries(leftRow.cells)) {
-    const alias = key.includes('.') ? key : `${leftTable}.${key}`
+    const alias = qualify(key, leftTable)
     if (!(alias in cells)) columns.push(alias)
     cells[alias] = cell
   }
@@ -393,14 +424,14 @@ function createNullRow(columns) {
  *
  * @param {string[]} leftColumns
  * @param {string[]} rightColumns
- * @param {string} leftTable
+ * @param {string | undefined} leftTable
  * @param {string} rightTable
  * @returns {string[]}
  */
 function mergeColumnNames(leftColumns, rightColumns, leftTable, rightTable) {
   return [
-    ...leftColumns.map(c => c.includes('.') ? c : `${leftTable}.${c}`),
-    ...rightColumns.map(c => c.includes('.') ? c : `${rightTable}.${c}`),
+    ...leftColumns.map(c => qualify(c, leftTable)),
+    ...rightColumns.map(c => qualify(c, rightTable)),
   ]
 }
 
@@ -409,7 +440,7 @@ function mergeColumnNames(leftColumns, rightColumns, leftTable, rightTable) {
  *
  * @param {AsyncRow} leftRow
  * @param {AsyncRow} rightRow
- * @param {string} leftTable
+ * @param {string | undefined} leftTable
  * @param {string} rightTable
  * @returns {AsyncRow}
  */
@@ -420,14 +451,14 @@ function mergeRows(leftRow, rightRow, leftTable, rightTable) {
 
   // Add left table columns with prefix
   for (const [key, cell] of Object.entries(leftRow.cells)) {
-    const alias = key.includes('.') ? key : `${leftTable}.${key}`
+    const alias = qualify(key, leftTable)
     columns.push(alias)
     cells[alias] = cell
   }
 
   // Add right table columns with prefix
   for (const [key, cell] of Object.entries(rightRow.cells)) {
-    const alias = key.includes('.') ? key : `${rightTable}.${key}`
+    const alias = qualify(key, rightTable)
     columns.push(alias)
     cells[alias] = cell
   }
