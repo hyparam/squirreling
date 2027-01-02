@@ -6,6 +6,7 @@ import { executePlan } from './execute.js'
 import { referencesRowScope } from './rowScope.js'
 import { sortBatches } from './sortBatches.js'
 import { compareForTerm } from './utils.js'
+import { yieldToEventLoop } from './yield.js'
 
 /**
  * @import { CompiledBatchExpression } from '../internalTypes.js'
@@ -14,6 +15,9 @@ import { compareForTerm } from './utils.js'
  */
 
 const MAX_CHUNK = 256
+
+// Yield to the event loop every 4000 evaluated keys so that aborts can actually fire
+const YIELD_INTERVAL = 4000
 
 /**
  * When exprs is set, exprs[i] is evaluated for ORDER BY term i instead of the
@@ -48,6 +52,8 @@ export async function sortEntriesByTerms({ entries, orderBy, context, cacheValue
 
   /** @type {number[][]} */
   let groups = [entries.map((_, i) => i)]
+  // Counted across groups, so many small tie groups yield too
+  let sinceYield = 0
 
   for (let orderByIdx = 0; orderByIdx < orderBy.length; orderByIdx++) {
     const term = orderBy[orderByIdx]
@@ -88,6 +94,12 @@ export async function sortEntriesByTerms({ entries, orderBy, context, cacheValue
           }
         }
         start += chunk.length
+        sinceYield += chunk.length
+        if (sinceYield >= YIELD_INTERVAL) {
+          sinceYield = 0
+          await yieldToEventLoop()
+          context.signal?.throwIfAborted()
+        }
         chunkSize = Math.min(chunkSize * 2, MAX_CHUNK)
       }
 

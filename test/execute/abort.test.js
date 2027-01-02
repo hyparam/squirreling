@@ -337,6 +337,35 @@ describe('abort signal', () => {
     }, 60_000)
   })
 
+  describe('abort while evaluating ORDER BY keys', () => {
+    // The abort is a macrotask scheduled by the first key, so it only fires if
+    // the remaining keys are evaluated with a yield to the event loop.
+    it.for([
+      ['a sort of joined rows', 'SELECT a.id FROM t AS a JOIN t AS b ON a.id = b.id ORDER BY PROBE(a.id)'],
+      ['many small tie groups', 'SELECT a.id FROM t AS a JOIN t AS b ON a.id = b.id ORDER BY a.pair, PROBE(a.id)'],
+      ['many small window partitions', 'SELECT ROW_NUMBER() OVER (PARTITION BY pair ORDER BY PROBE(id)) AS n FROM t'],
+    ])('fires during %s', async ([, query]) => {
+      const data = Array.from({ length: 20000 }, (_, id) => ({ id, pair: id >> 1 }))
+      const controller = new AbortController()
+      let calls = 0
+      await expect(collect(executeSql({
+        tables: { t: data },
+        query,
+        functions: {
+          PROBE: {
+            apply(id) {
+              if (calls++ === 0) setImmediate(() => controller.abort())
+              return id
+            },
+            arguments: { min: 1, max: 1 },
+          },
+        },
+        signal: controller.signal,
+      }))).rejects.toThrow('This operation was aborted')
+      expect(calls).toBeLessThan(data.length / 2)
+    })
+  })
+
   describe('setTimeout abort during long SUM evaluation', () => {
     it('setTimeout abort fires while SUM Promise.all runs', async () => {
       // The scalar-aggregate collect loop yields every 4000 rows, so for huge
