@@ -136,7 +136,14 @@ async function computeWindow(spec, rows, output, context) {
     },
   })
 
+  // Counted across partitions, so many small partitions yield too
+  let sinceYield = 0
   for (const bucket of partitions.values()) {
+    sinceYield += bucket.length
+    if (sinceYield >= YIELD_INTERVAL) {
+      sinceYield = 0
+      await yieldToEventLoop()
+    }
     context.signal?.throwIfAborted()
 
     // Order within the partition. Empty ORDER BY → input order.
