@@ -166,6 +166,8 @@ export function extractColumns({ select, parentColumns, scopeColumns, joinOwners
   collectColumnsFromExpr(select.where, identifiers, undefined, collectionContext)
 
   for (const item of select.orderBy) {
+    // A positional term sorts by a SELECT column, already collected above
+    if (item.columnIndex !== undefined && select.columns[item.columnIndex]?.type === 'derived') continue
     collectColumnsFromExpr(item.expr, identifiers, selectAliases, collectionContext)
   }
   for (const expr of select.groupBy) {

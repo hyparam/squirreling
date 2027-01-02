@@ -302,13 +302,11 @@ function planSelect({ select, aliasSelect, ctePlans, cteColumns, tables, parentC
     // A single FROM source exposes bare cell keys; only joins qualify them.
     return col.table && !select.joins.length ? { ...col, table: undefined } : col
   })
-  let orderBy = resolveOrderByAliases(select.orderBy, aliases)
-  if (aliasSelect) {
-    orderBy = orderBy.map(term => {
-      const col = term.columnIndex === undefined ? undefined : columns[term.columnIndex]
-      return col?.type === 'derived' ? { ...term, expr: col.expr } : term
-    })
-  }
+  // A positional term sorts by the expression of the column it points at.
+  let orderBy = resolveOrderByAliases(select.orderBy, aliases).map(term => {
+    const col = term.columnIndex === undefined ? undefined : columns[term.columnIndex]
+    return col?.type === 'derived' ? { ...term, expr: col.expr } : term
+  })
 
   // Validate qualified references in other clauses
   validateTableRefs(select.where, scopeTables, scopeColumns)
