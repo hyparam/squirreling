@@ -91,6 +91,17 @@ describe('native batch execution', () => {
     expect(await collect(results)).toEqual([{ value: 0 }, { value: 2 }])
   })
 
+  it('does not match NULL in simple CASE through private batches', async () => {
+    const source = columnSource(function chunks() { return [[1, null, 2]] })
+    const results = executeSql({
+      tables: { data: source },
+      query: 'SELECT CASE id WHEN NULL THEN 0 WHEN 1 THEN 1 ELSE 9 END AS value FROM data',
+    })
+
+    expect(results.batches).toBeTypeOf('function')
+    expect(await collect(results)).toEqual([{ value: 1 }, { value: 9 }, { value: 9 }])
+  })
+
   it('turns a residual predicate into a batch selection', async () => {
     const source = columnSource(function chunks() { return [[null, 2, 3, 4]] }, false)
     const results = executeSql({

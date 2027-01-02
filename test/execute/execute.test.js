@@ -368,6 +368,15 @@ describe('executeSql', () => {
       expect(result[1]).toEqual({ name: 'Bob', city_full: 'Los Angeles' })
     })
 
+    it('should not match NULL in simple CASE', async () => {
+      const data = [{ v: 1 }, { v: null }, { v: undefined }, { v: 2 }]
+      const result = await collect(executeSql({
+        tables: { data },
+        query: 'SELECT CASE v WHEN NULL THEN \'null\' WHEN 1 THEN \'one\' ELSE \'other\' END AS c FROM data',
+      }))
+      expect(result).toEqual([{ c: 'one' }, { c: 'other' }, { c: 'other' }, { c: 'other' }])
+    })
+
     it('should use loose equality for bigints and numbers in simple CASE', async () => {
       const data = [
         { id: 1, value: 100n },

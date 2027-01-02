@@ -763,7 +763,11 @@ export async function evaluateExpr({ node, row, rowIndex, rows, context }) {
     for (const whenClause of node.whenClauses) {
       const whenValue = await evaluateExpr({ node: whenClause.condition, row, rowIndex, rows, context })
       // compare caseValue with condition or evaluate as boolean
-      if (caseValue !== undefined ? sqlEquals(caseValue, whenValue) : whenValue) {
+      // NULL equals nothing, so a NULL operand never matches a WHEN
+      const matches = node.caseExpr
+        ? caseValue != null && whenValue != null && sqlEquals(caseValue, whenValue)
+        : whenValue
+      if (matches) {
         return evaluateExpr({ node: whenClause.result, row, rowIndex, rows, context })
       }
     }
